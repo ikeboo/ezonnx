@@ -45,7 +45,7 @@ ONNX filename          {model_slug}_{identifier}[_{role}][_{quantization}].onnx
 ```
 
 - Use the canonical model name for `ModelName`. Use lowercase letters and digits in filename components, with hyphens for word breaks within a component and underscores between components. The square brackets denote optional suffixes.
-- Include the settings that select a distinct published weight in `identifier`. Use `default` for a model with a single fixed variant. For example, the RealESRGAN variant `x4plus-128` includes the size because it selects a different ONNX file. DinoV3 image size stays an inference setting because it can vary with the same weights.
+- Include the settings that select a distinct published weight in `identifier`. Use `default` for a model with a single fixed variant. For example, the RealESRGAN variant `x4plus-128` includes the size because it selects a different ONNX file. DINOv3 image size stays an inference setting because it can vary with the same weights.
 - Use `role` for multi-weight models, such as `encoder`, `decoder`, or `vision`. Resolve the public `identifier` to an artifact identifier for each role when weights are shared. For example, PPOCR `v5-server` and `v5-mobile` both use the `v5` classifier.
 - Put the quantization suffix last when publishing a quantized variant, for example `_q4` or `_int8`.
 
@@ -55,7 +55,7 @@ ONNX filename          {model_slug}_{identifier}[_{role}][_{quantization}].onnx
 | `SAM2-ONNX` | `sam2_tiny_encoder.onnx`, `sam2_tiny_decoder.onnx` |
 | `EdgeTAM-ONNX` | `edgetam_default_encoder.onnx`, `edgetam_default_decoder.onnx` |
 | `PPOCR-ONNX` | `ppocr_v5-server_det.onnx`, `ppocr_v5-server_rec.onnx`, `ppocr_v5_cls.onnx` |
-| `Siglip2-ONNX` | `siglip2_base-patch16-256_vision.onnx`, `siglip2_base-patch16-256_text.onnx` |
+| `SigLIP2-ONNX` | `siglip2_base-patch16-256_vision.onnx`, `siglip2_base-patch16-256_text.onnx` |
 | `RealESRGAN-ONNX` | `realesrgan_x4plus-128.onnx` |
 | `RAP-ONNX` | `rap_default_flow.onnx`, `rap_default_spinnet.onnx` |
 

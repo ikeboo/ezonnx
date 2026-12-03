@@ -14,8 +14,8 @@ class Inferencer(ABC):
     Examples:
         ::
 
-            from dinov3 import DinoV3
-            dino = DinoV3("weights/v3_s/model.onnx", size=384*4)
+            from ezonnx import DINOv3
+            dino = DINOv3("vits16", size=384*4)
             result = dino("image.jpg")
             print(result.patch_token.shape)  # (N, D) D depends on the model
             print(result.class_token.shape)  # (1, 1)

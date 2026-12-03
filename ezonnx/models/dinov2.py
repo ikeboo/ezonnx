@@ -5,7 +5,7 @@ from ..core.inferencer import Inferencer
 from ..data_classes.feature_extraction import FeatureExtractionResult
 from ..ops.preprocess import standard_preprocess
 
-class DinoV2(Inferencer):
+class DINOv2(Inferencer):
     """DINOv2 ONNX model for image feature extraction.
 
     Args:
@@ -17,8 +17,8 @@ class DinoV2(Inferencer):
     Examples:
         ::
 
-            from ezonnx import DinoV2
-            dino = DinoV2("small", size=1024)
+            from ezonnx import DINOv2
+            dino = DINOv2("small", size=1024)
             result = dino("image.jpg")
             print(result.patch_token.shape)  # (N, D) D depends on the model
             print(result.class_token.shape)  # (1, 1)

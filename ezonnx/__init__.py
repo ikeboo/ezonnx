@@ -4,9 +4,9 @@ os.environ["TRANSFORMERS_NO_FRAMEWORK_WARNING"] = "1"
 # image classifier
 from ezonnx.models.imageclassifier import ImageClassifier
 # feature extractor
-from ezonnx.models.dinov3 import DinoV3
-from ezonnx.models.dinov2 import DinoV2
-from ezonnx.models.siglip2 import Siglip2
+from ezonnx.models.dinov3 import DINOv3
+from ezonnx.models.dinov2 import DINOv2
+from ezonnx.models.siglip2 import SigLIP2
 # mask
 from ezonnx.models.rmbg import RMBG14
 from ezonnx.models.sam2 import SAM2, SAM2Encoder, SAM2Decoder

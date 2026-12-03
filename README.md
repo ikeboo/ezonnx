@@ -8,9 +8,9 @@ Runs with onnxruntime, no pytorch and no tensorflow are required.
 🤗 **Simple and unified API**  
 
 ```python
-from ezonnx import DinoV3
+from ezonnx import DINOv3
 
-model = DinoV3('vits16',size=768) # download & create model
+model = DINOv3('vits16',size=768) # download & create model
 res = model("image.jpg")          # inference
 
 # Access output data
@@ -77,17 +77,17 @@ pip install git+https://github.com/ikeboo/ezonnx.git
 Ready-to-use sample code for image classification and object detection.
 
 ```python
-from ezonnx import DinoV2,DinoV3,visualize_images
+from ezonnx import DINOv2,DINOv3,visualize_images
 
 img_path = "images/cat.jpg"
 
-dinov3 = DinoV3("vits16", size=768)
-dinov2 = DinoV2("small", size=768)
+dinov3 = DINOv3("vits16", size=768)
+dinov2 = DINOv2("small", size=768)
 
 out_v3 = dinov3(img_path)
 out_v2 = dinov2(img_path)
 
-visualize_images(["Original image","DinoV3 PCA","DinoV2 PCA"], 
+visualize_images(["Original image","DINOv3 PCA","DINOv2 PCA"],
                 [out_v3.original_img[...,::-1],out_v3.visualized_img, out_v2.visualized_img])
 ```
 <img src=./assets/quickstart.jpg  width=800/> 

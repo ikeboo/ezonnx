@@ -6,8 +6,8 @@ from ..ops.preprocess import standard_preprocess, image_from_path
 from ..data_classes.zeroshot_classification import ZeroshotClassificationResult
 from transformers import AutoTokenizer
 
-class Siglip2(Inferencer):
-    """Siglip2 ONNX model for image and text feature extraction.
+class SigLIP2(Inferencer):
+    """SigLIP2 ONNX model for image and text feature extraction.
     Including probability for zero-shot image classification.
 
     Args:
@@ -17,9 +17,9 @@ class Siglip2(Inferencer):
     Examples:
         ::
 
-            from ezonnx import Siglip2
-            siglip2 = Siglip2()
-            result = siglip2(["a cat", "a dog"], "image.jpg")
+            from ezonnx import SigLIP2
+            siglip2 = SigLIP2()
+            result = siglip2("image.jpg", ["a cat", "a dog"])
             print(result["image_patch_tokens"].shape)  # (N, D) D depends on the model
             print(result["image_features"].shape)  # (H, W, 3)
             print(result["text_token"].shape)  # (N, 1)
