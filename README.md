@@ -93,7 +93,7 @@ visualize_images(["Original image","DINOv3 PCA","DINOv2 PCA"],
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
 
-ZipDepth estimates relative inverse depth from one image:
+ZipDepth and DepthAnythingV2 both return a `DepthResult` with relative inverse depth at the original image resolution:
 
 ```python
 from ezonnx import ZipDepth
@@ -101,7 +101,7 @@ from ezonnx import ZipDepth
 model = ZipDepth(size=384)  # or ZipDepth(onnx_path="zipdepth_default.onnx")
 result = model("examples/images/office.jpg")
 print(result.inverse_depth.shape)  # Original image height and width; larger means nearer
-# result.map: normalized float map [0, 1]
+# result.normalized_inverse_depth: per-image normalized float map [0, 1]
 # result.visualized_img: uint8 BGR visualization
 ```
 

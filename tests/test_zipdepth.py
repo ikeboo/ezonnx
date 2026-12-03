@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
-from ezonnx import ZipDepth
+from ezonnx import DepthResult, ZipDepth
 
 
 class FakeSession:
@@ -44,17 +44,18 @@ def test_local_inference_contract(tmp_path, from_path):
     assert cv2.imwrite(path, image)
 
     result = model(path if from_path else image)
+    assert isinstance(result, DepthResult)
 
     assert sess.tensor.shape == (1, 3, 64, 128)
     assert sess.tensor.dtype == np.float32
     assert sess.tensor.flags.c_contiguous
     np.testing.assert_allclose(sess.tensor[0, :, 0, 0], np.array([128, 64, 32]) / 255)
-    assert result.inverse_depth.shape == result.map.shape == (75, 150)
+    assert result.inverse_depth.shape == result.normalized_inverse_depth.shape == (75, 150)
     expected = cv2.resize(sess.output[0, 0], (150, 75), interpolation=cv2.INTER_LINEAR)
     np.testing.assert_array_equal(result.inverse_depth, expected)
-    assert result.map.dtype == np.float32
-    assert result.map.min() == 0
-    assert result.map.max() == 1
+    assert result.normalized_inverse_depth.dtype == np.float32
+    assert result.normalized_inverse_depth.min() == 0
+    assert result.normalized_inverse_depth.max() == 1
     assert result.visualized_img.shape == image.shape
     assert result.visualized_img.dtype == np.uint8
     np.testing.assert_array_equal(result.original_img, image)
@@ -67,7 +68,7 @@ def test_constant_output():
     image = np.zeros((33, 46, 3), dtype=np.uint8)
     result = model._postprocess(np.full((1, 1, 32, 64), 4, dtype=np.float32), image)
     assert np.all(result.inverse_depth == 4)
-    assert not np.any(result.map)
+    assert not np.any(result.normalized_inverse_depth)
     assert not np.any(result.visualized_img)
 
 

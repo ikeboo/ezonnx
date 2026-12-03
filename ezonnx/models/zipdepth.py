@@ -1,26 +1,12 @@
-import cv2
 import numpy as np
 
 from ..core.inferencer import Inferencer
-from ..data_classes.image_processing import ImageProcessingResult
+from ..data_classes.depth import DepthResult
 from ..ops.preprocess import image_from_path, standard_preprocess
 
 _HF_REPO = "bukuroo/ZipDepth-ONNX"
 _HF_FILENAME = "zipdepth_default.onnx"
 _STRIDE = 32
-
-
-class ZipDepthResult(ImageProcessingResult):
-    """Depth result at the original image size.
-
-    `inverse_depth` is the model's unnormalized relative inverse depth (larger
-    means nearer), resized to the original image. It is not a metric distance.
-    `map` is the per-image min-max normalized map in [0, 1], and
-    `processed_img` is its uint8 grayscale visualization in BGR.
-    """
-
-    inverse_depth: np.ndarray
-    map: np.ndarray
 
 
 class ZipDepth(Inferencer):
@@ -51,7 +37,7 @@ class ZipDepth(Inferencer):
             self.sess = self._compile_from_path(onnx_path, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
 
-    def __call__(self, image: str | np.ndarray) -> ZipDepthResult:
+    def __call__(self, image: str | np.ndarray) -> DepthResult:
         """Run inference on a file path or an OpenCV BGR image."""
         image = image_from_path(image)
         tensor = self._preprocess(image)
@@ -69,18 +55,5 @@ class ZipDepth(Inferencer):
         tensor = standard_preprocess(image, (input_width, input_height), standardize=False)
         return np.ascontiguousarray(tensor)
 
-    def _postprocess(self, output: np.ndarray, image: np.ndarray) -> ZipDepthResult:
-        height, width = image.shape[:2]
-        inverse_depth = cv2.resize(output[0, 0], (width, height), interpolation=cv2.INTER_LINEAR)
-        low, high = float(inverse_depth.min()), float(inverse_depth.max())
-        if high > low:
-            depth_map = (inverse_depth - low) / (high - low)
-        else:
-            depth_map = np.zeros_like(inverse_depth)
-        gray = np.rint(depth_map * 255).astype(np.uint8)
-        return ZipDepthResult(
-            original_img=image,
-            processed_img=cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR),
-            map=depth_map,
-            inverse_depth=inverse_depth,
-        )
+    def _postprocess(self, output: np.ndarray, image: np.ndarray) -> DepthResult:
+        return DepthResult.from_prediction(image, output)
