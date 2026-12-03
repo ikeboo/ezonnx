@@ -39,9 +39,15 @@ class DINOv3(Inferencer):
         if quantize not in [None, "q4", "quantized"]:
             raise ValueError(f"Invalid quantization type: {quantize}. Must be one of [None, 'q4', 'q8'].")
         
-        repo_id = f"onnx-community/dinov3-{backbone}-pretrain-lvd1689m-ONNX"
-        filename = "onnx/model.onnx"
-        self.sess = self._download_and_compile(repo_id, filename, quantize, data=True)
+        if quantize is None:
+            self.sess = self._download_and_compile(
+                "bukuroo/DINOv3-ONNX",
+                f"{backbone}/dinov3_{backbone}.onnx",
+                data=f"{backbone}/model.onnx_data",
+            )
+        else:
+            repo_id = f"onnx-community/dinov3-{backbone}-pretrain-lvd1689m-ONNX"
+            self.sess = self._download_and_compile(repo_id, "onnx/model.onnx", quantize, data=True)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
         self.patch = patch

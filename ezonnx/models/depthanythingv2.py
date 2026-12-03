@@ -36,9 +36,13 @@ class DepthAnythingV2(Inferencer):
             self._check_quantize(quantize, 
                                 [None, "q4", "quantized","fp16"])
 
-            repo_id = f"onnx-community/depth-anything-v2-{backbone}"
-            filename = "onnx/model.onnx"
-            self.sess = self._download_and_compile(repo_id, filename, quantize)
+            if quantize is None:
+                self.sess = self._download_and_compile(
+                    "bukuroo/DepthAnythingV2-ONNX", f"depthanythingv2_{backbone}.onnx"
+                )
+            else:
+                repo_id = f"onnx-community/depth-anything-v2-{backbone}"
+                self.sess = self._download_and_compile(repo_id, "onnx/model.onnx", quantize)
         else:
             self.sess = self._compile_from_path(onnx_path)
         self.input_name = self.sess.get_inputs()[0].name

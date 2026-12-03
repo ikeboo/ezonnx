@@ -48,7 +48,7 @@ class Inferencer(ABC):
                               repo_id: str, 
                               filename: str,
                               quantize: Optional[str] = None,
-                              data:bool=False,
+                              data: bool | str = False,
                               cuda:bool=True
                               ) -> ort.InferenceSession:
         
@@ -57,8 +57,8 @@ class Inferencer(ABC):
         model_path = get_weights(repo_id, filename)
 
         if data:
-            data_filename = filename+"_data"
-            _ = get_weights(repo_id, data_filename)
+            data_filename = data if isinstance(data, str) else filename + "_data"
+            get_weights(repo_id, data_filename)
         return ort.InferenceSession(model_path, 
                                     providers=self._get_providers(cuda)
                                     )

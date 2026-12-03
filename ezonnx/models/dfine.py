@@ -27,9 +27,11 @@ class DFINE(Inferencer):
         self._check_quantize(quantize,
                              [None,"q4","quantized","fp16"])
         # Initialize model
-        repo_id = f"onnx-community/dfine_{identifier}_obj365-ONNX"
-        filename = f"onnx/model.onnx"
-        self.sess = self._download_and_compile(repo_id, filename, quantize)
+        if quantize is None:
+            self.sess = self._download_and_compile("bukuroo/DFINE-ONNX", f"dfine_{identifier}.onnx")
+        else:
+            repo_id = f"onnx-community/dfine_{identifier}_obj365-ONNX"
+            self.sess = self._download_and_compile(repo_id, "onnx/model.onnx", quantize)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
         self.threshold = threshold

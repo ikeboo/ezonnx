@@ -202,8 +202,8 @@ class SAM2Encoder(Inferencer):
         self._check_backbone(identifier, 
                     ["tiny", "small","base_plus","large"])
         # Initialize model
-        repo_id = f"mabote-itumeleng/ONNX-SAM2-Segment-Anything"
-        filename = f"sam2.1_hiera_{identifier}_encoder.onnx"
+        repo_id = f"bukuroo/SAM2-ONNX"
+        filename = f"sam2_{identifier.replace('_', '-')}_encoder.onnx"
         self.sess = self._download_and_compile(repo_id, filename)
         self.input_name = self.sess.get_inputs()[0].name
 
@@ -259,8 +259,8 @@ class SAM2Decoder(Inferencer):
         self._check_backbone(identifier, 
                     ["tiny", "small","base_plus","large"])
         # Initialize model
-        repo_id = f"mabote-itumeleng/ONNX-SAM2-Segment-Anything"
-        filename = f"sam2.1_hiera_{identifier}_decoder.onnx"
+        repo_id = f"bukuroo/SAM2-ONNX"
+        filename = f"sam2_{identifier.replace('_', '-')}_decoder.onnx"
         self.sess = self._download_and_compile(repo_id, filename)
 
         self.orig_im_size = orig_im_size if orig_im_size is not None else encoder_input_size

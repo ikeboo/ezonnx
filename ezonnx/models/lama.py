@@ -22,9 +22,7 @@ class LaMa(Inferencer):
         
         if onnx_path is None:
             # Initialize model
-            repo_id = f"Carve/LaMa-ONNX"
-            filename = f"lama_fp32.onnx"
-            self.sess = self._download_and_compile(repo_id, filename)
+            self.sess = self._download_and_compile("bukuroo/LaMa-ONNX", "lama_default.onnx")
         else:
             self.sess = self._compile_from_path(onnx_path)
         self.input_name = self.sess.get_inputs()[0].name

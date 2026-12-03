@@ -6,6 +6,26 @@ from ..ops.preprocess import standard_preprocess, image_from_path
 from ..data_classes.zeroshot_classification import ZeroshotClassificationResult
 from transformers import AutoTokenizer
 
+
+_MIGRATED_VARIANTS = {
+    "base-patch16-224",
+    "base-patch16-256",
+    "base-patch16-384",
+    "base-patch16-512",
+    "base-patch32-256",
+    "giant-opt-patch16-256",
+    "giant-opt-patch16-384",
+    "large-patch16-256",
+    "large-patch16-384",
+    "large-patch16-512",
+    "so400m-patch14-224",
+    "so400m-patch14-384",
+    "so400m-patch16-256",
+    "so400m-patch16-384",
+    "so400m-patch16-512",
+}
+
+
 class SigLIP2(Inferencer):
     """SigLIP2 ONNX model for image and text feature extraction.
     Including probability for zero-shot image classification.
@@ -31,19 +51,28 @@ class SigLIP2(Inferencer):
     def __init__(self,
                  name: str = "base-patch16-256",
                  quantize: Optional[str] = None):
-        repo_id = f"onnx-community/siglip2-{name}-ONNX"
-        text_model_filename = "onnx/text_model.onnx"
-        vision_model_filename = "onnx/vision_model.onnx"
-        self.text_sess = self._download_and_compile(repo_id, text_model_filename, quantize)
-        self.vision_sess = self._download_and_compile(repo_id, vision_model_filename, quantize)
-                # モデルの入力名を取得
+        if quantize is None and name in _MIGRATED_VARIANTS:
+            repo_id = "bukuroo/SigLIP2-ONNX"
+            text_data = f"{name}/text_model.onnx_data" if not name.startswith("base-") else False
+            vision_data = f"{name}/vision_model.onnx_data" if name.startswith("giant-opt-") else False
+            self.text_sess = self._download_and_compile(
+                repo_id, f"{name}/siglip2_{name}_text.onnx", data=text_data
+            )
+            self.vision_sess = self._download_and_compile(
+                repo_id, f"{name}/siglip2_{name}_vision.onnx", data=vision_data
+            )
+            self.tokenizer = AutoTokenizer.from_pretrained(repo_id, subfolder=name)
+        else:
+            repo_id = f"onnx-community/siglip2-{name}-ONNX"
+            self.text_sess = self._download_and_compile(repo_id, "onnx/text_model.onnx", quantize)
+            self.vision_sess = self._download_and_compile(repo_id, "onnx/vision_model.onnx", quantize)
+            self.tokenizer = AutoTokenizer.from_pretrained(repo_id)
+
         self.vision_input_name = self.vision_sess.get_inputs()[0].name
         self.text_input_ids_name = self.text_sess.get_inputs()[0].name
         self.size = int(name.split("-")[-1])
         self.patch = int(name.split("-")[-2].replace("patch", ""))
 
-        self.tokenizer = AutoTokenizer.from_pretrained(repo_id)
-    
     def __call__(self,image:Union[str, np.ndarray],texts:Union[List[str],str])-> ZeroshotClassificationResult:
         """Run inference on the input image.
 

@@ -31,9 +31,10 @@ class ORMBG(Inferencer):
             self._check_quantize(quantize, 
                                 [None, "q4", "quantized","fp16"])
 
-            repo_id = f"onnx-community/ormbg-ONNX"
-            filename = "onnx/model.onnx"
-            self.sess = self._download_and_compile(repo_id, filename, quantize)
+            if quantize is None:
+                self.sess = self._download_and_compile("bukuroo/ORMBG-ONNX", "ormbg_default.onnx")
+            else:
+                self.sess = self._download_and_compile("onnx-community/ormbg-ONNX", "onnx/model.onnx", quantize)
         else:
             self.sess = self._compile_from_path(onnx_path)
         self.input_name = self.sess.get_inputs()[0].name
