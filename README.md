@@ -49,6 +49,7 @@ print(res.class_token, res.patch_tokens)
     - YuNet (face and landmark detection)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
+    - ZipDepth (FP32)
 - [Background removal](examples/image_processing.ipynb)
     - RMBG1.4
     - ORMBG
@@ -91,6 +92,20 @@ visualize_images(["Original image","DINOv3 PCA","DINOv2 PCA"],
                 [out_v3.original_img[...,::-1],out_v3.visualized_img, out_v2.visualized_img])
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
+
+ZipDepth estimates relative inverse depth from one image:
+
+```python
+from ezonnx import ZipDepth
+
+model = ZipDepth(size=384)  # or ZipDepth(onnx_path="zipdepth_fp32_opset17.onnx")
+result = model("examples/images/office.jpg")
+print(result.inverse_depth.shape)  # Original image height and width; larger means nearer
+# result.map: normalized float map [0, 1]
+# result.visualized_img: uint8 BGR visualization
+```
+
+The default FP32 weights are fetched from [Jens-Duttke/ZipDepth-ONNX](https://huggingface.co/Jens-Duttke/ZipDepth-ONNX).
 
 Find more notebook samples in the [examples/](examples/) folder.
 
