@@ -11,7 +11,8 @@ class DepthResult(Result):
 
     `inverse_depth` is a float32 (H, W) map at the original image resolution.
     Its values are unnormalized model predictions: larger means nearer, and
-    the scale is not a physical distance.
+    the scale is not a physical distance. `visualized_img` uses the Plasma
+    colormap and is a uint8 BGR image.
     """
 
     inverse_depth: np.ndarray
@@ -41,4 +42,4 @@ class DepthResult(Result):
 
     def _visualize(self) -> np.ndarray:
         gray = np.rint(self.normalized_inverse_depth * 255).astype(np.uint8)
-        return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        return cv2.applyColorMap(gray, cv2.COLORMAP_PLASMA)

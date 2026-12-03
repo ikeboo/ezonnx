@@ -38,7 +38,9 @@ def test_depth_models_return_the_same_result(monkeypatch, model_cls, args, outpu
     assert norm.min() == 0 and norm.max() == 1
     assert result.visualized_img.shape == image.shape
     assert result.visualized_img.dtype == np.uint8
-    np.testing.assert_array_equal(result.visualized_img[..., 0], np.rint(norm * 255))
+    gray = np.rint(norm * 255).astype(np.uint8)
+    expected = cv2.applyColorMap(gray, cv2.COLORMAP_PLASMA)
+    np.testing.assert_array_equal(result.visualized_img, expected)
 
 
 def test_depth_result_accepts_a_single_pixel_and_constant_output():
@@ -47,7 +49,8 @@ def test_depth_result_accepts_a_single_pixel_and_constant_output():
     assert result.inverse_depth.dtype == np.float32
     assert np.all(result.inverse_depth == 4)
     assert not np.any(result.normalized_inverse_depth)
-    assert not np.any(result.visualized_img)
+    expected = cv2.applyColorMap(np.zeros(image.shape[:2], dtype=np.uint8), cv2.COLORMAP_PLASMA)
+    np.testing.assert_array_equal(result.visualized_img, expected)
 
 
 def test_depth_result_rejects_non_singleton_batch():

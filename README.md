@@ -102,7 +102,7 @@ model = ZipDepth(size=384)  # or ZipDepth(onnx_path="zipdepth_default.onnx")
 result = model("examples/images/office.jpg")
 print(result.inverse_depth.shape)  # Original image height and width; larger means nearer
 # result.normalized_inverse_depth: per-image normalized float map [0, 1]
-# result.visualized_img: uint8 BGR visualization
+# result.visualized_img: uint8 BGR visualization with the Plasma colormap
 ```
 
 The default FP32 weights are fetched from [bukuroo/ZipDepth-ONNX](https://huggingface.co/bukuroo/ZipDepth-ONNX). This is a mirror of [Jens Duttke’s FP32 export](https://huggingface.co/Jens-Duttke/ZipDepth-ONNX).

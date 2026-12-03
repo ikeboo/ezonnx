@@ -69,7 +69,8 @@ def test_constant_output():
     result = model._postprocess(np.full((1, 1, 32, 64), 4, dtype=np.float32), image)
     assert np.all(result.inverse_depth == 4)
     assert not np.any(result.normalized_inverse_depth)
-    assert not np.any(result.visualized_img)
+    expected = cv2.applyColorMap(np.zeros(image.shape[:2], dtype=np.uint8), cv2.COLORMAP_PLASMA)
+    np.testing.assert_array_equal(result.visualized_img, expected)
 
 
 @pytest.mark.parametrize("size", [0, 63, 64.0])
