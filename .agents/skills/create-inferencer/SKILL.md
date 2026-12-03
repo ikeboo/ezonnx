@@ -9,21 +9,24 @@ All Inferencer must follow the same interface shown below, which is defined in t
 
 ### Basic usage
 
-Sample code of child class of `Inferencer` is shown below. The child class must implement the `__init__` and `forward` methods. The `__init__` method is used to initialize the model, and the `forward` method is used to perform inference.
+Sample code of child class of `Inferencer` is shown below. The child class must implement the `__init__` and `__call__` methods. The `__init__` method is used to initialize the model, and the `__call__` method is used to perform inference.
 
 ```python
 from ezonnx import SingleWeightModel, MultiWeightModel
 
-# Create instance
-# In case of loading the weight(s) from huggingface
-model = SingleWeightModel("s") # hf repo is "bukuroo/single-weight-model-onnx" file name is single_weight_model_s.onnx
-model = MultiWeightModel("m") # hf repo is "bukuroo/multi-weight-model-onnx" file name is multi_weight_model_m_encoder.onnx, multi_weight_model_m_decoder.onnx
+# Load weights from Hugging Face.
+# bukuroo/SingleWeightModel-ONNX contains single-weight-model_s.onnx.
+model = SingleWeightModel("s")
+# bukuroo/MultiWeightModel-ONNX contains multi-weight-model_m_encoder.onnx
+# and multi-weight-model_m_decoder.onnx.
+model = MultiWeightModel("m")
 
-# In case of loading the local weight(s)
+# Load local weights.
 model = SingleWeightModel(onnx_path="path/to/your/model.onnx")
-# {name}_onnx_path can be a list of onnx paths for MultiWeightModel
-model = MultiWeightModel(encoder_onnx_path="path/to/your/encoder.onnx",
-                         decoder_onnx_path="path/to/your/decoder.onnx")
+model = MultiWeightModel(
+    encoder_onnx_path="path/to/your/encoder.onnx",
+    decoder_onnx_path="path/to/your/decoder.onnx",
+)
 
 # Perform inference
 result = model("path/to/your/input.jpg")　# pass path or cv2 image (numpy array)
@@ -33,14 +36,39 @@ print(result.class_id, result.score, result.logits) # ClassificationResult
 
 
 ### Naming rules
-The class name, the huggingface repo name and the onnx file name must follow the rules below.
 
-If model name is `DINOv3` and identifier is `s`, repo name should be `DINOv3-ONNX`, repo contains several files, then identified onnx file name should be `dinov3_s.onnx`.
-If model has multiple weights, for example, encoder and decoder like SAM3, then the repo name should be `SAM3-ONNX`, repo contains several files, then identified onnx file names should be `SAM3_s_encoder.onnx` and `SAM3_s_decoder.onnx`.
+Apply this convention to all ONNX weights published for ezonnx, including existing weights during migration.
+
+```text
+Hugging Face repo ID   {owner}/{ModelName}-ONNX
+ONNX filename          {model_slug}_{identifier}[_{role}][_{quantization}].onnx
+```
+
+- Use the canonical model name for `ModelName`. Use lowercase letters and digits in filename components, with hyphens for word breaks within a component and underscores between components. The square brackets denote optional suffixes.
+- Include the settings that select a distinct published weight in `identifier`. Use `default` for a model with a single fixed variant. For example, the RealESRGAN variant `x4plus-128` includes the size because it selects a different ONNX file. DinoV3 image size stays an inference setting because it can vary with the same weights.
+- Use `role` for multi-weight models, such as `encoder`, `decoder`, or `vision`. Resolve the public `identifier` to an artifact identifier for each role when weights are shared. For example, PPOCR `v5-server` and `v5-mobile` both use the `v5` classifier.
+- Put the quantization suffix last when publishing a quantized variant, for example `_q4` or `_int8`.
+
+| Hugging Face repository name | Example ONNX filenames |
+| --- | --- |
+| `DINOv3-ONNX` | `dinov3_vits16.onnx`, `dinov3_vits16_q4.onnx` |
+| `SAM2-ONNX` | `sam2_tiny_encoder.onnx`, `sam2_tiny_decoder.onnx` |
+| `EdgeTAM-ONNX` | `edgetam_default_encoder.onnx`, `edgetam_default_decoder.onnx` |
+| `PPOCR-ONNX` | `ppocr_v5-server_det.onnx`, `ppocr_v5-server_rec.onnx`, `ppocr_v5_cls.onnx` |
+| `Siglip2-ONNX` | `siglip2_base-patch16-256_vision.onnx`, `siglip2_base-patch16-256_text.onnx` |
+| `RealESRGAN-ONNX` | `realesrgan_x4plus-128.onnx` |
+| `RAP-ONNX` | `rap_default_flow.onnx`, `rap_default_spinnet.onnx` |
+
+Declare required companion assets alongside the weights, including OCR dictionaries, tokenizer files, and ONNX external data. Preserve the filenames and directory structure expected by their loaders. When renaming an ONNX external data file, update the location referenced by the ONNX model.
+
+### Parameters in the child class of`Inferencer`
+- `identifier` selects a published model variant on Hugging Face. Allow it to be omitted when the caller supplies all required local assets.
+- Use `onnx_path` for a single local ONNX file and `{role}_onnx_path` for each role in a multi-weight model. Accept arbitrary filenames for caller-supplied local files. Accept a list of paths only when a single role requires multiple ONNX files.
+- Expose local paths for required companion assets, such as `dict_path` or `tokenizer_path`, so a caller can load a full local model bundle.
 
 ### Methods in the child class of`Inferencer`
 
-- `__init__(self, identifier: str, onnx_path: str = None, **kwargs)`: Initialize the model with
+- For a single-weight model that supports both sources, use `__init__(self, identifier: str | None = None, *, onnx_path: str | None = None, **kwargs)`. Resolve the selected model assets and initialize inference.
 - `__call__(self, input: Union[str, np.ndarray], **kwargs)`: Perform inference on the input image and return a `Result` object.
 - `_preprocess(self, input: Union[str, np.ndarray], **kwargs)`: Preprocess the input image and return a preprocessed image.
 - `_postprocess(self, output: np.ndarray, **kwargs)`: Postprocess the output of the model and return a `Result` object.
