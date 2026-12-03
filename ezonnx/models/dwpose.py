@@ -49,7 +49,7 @@ class DWPose(RTMPose):
         if onnx_path is None:
             # Initialize model
             repo_id = f"bukuroo/DWPose-ONNX"
-            filename = f"dwpose-{identifier}-wholebody.onnx"
+            filename = f"dwpose_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

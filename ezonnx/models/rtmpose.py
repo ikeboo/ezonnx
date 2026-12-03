@@ -49,7 +49,7 @@ class RTMPose(Inferencer):
         if onnx_path is None:
             # Initialize model
             repo_id = f"bukuroo/RTMPose-ONNX"
-            filename = f"rtmpose-{identifier}.onnx"
+            filename = f"rtmpose_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

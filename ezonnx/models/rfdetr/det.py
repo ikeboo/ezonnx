@@ -38,8 +38,8 @@ class RFDETR(Inferencer):
         if onnx_path is None:
             self._check_backbone(identifier,["n","s","m"])
             # Initialize model
-            repo_id = f"bukuroo/RF-DETR-ONNX"
-            filename = f"rf-detr-{identifier}.onnx"
+            repo_id = f"bukuroo/RFDETR-ONNX"
+            filename = f"rfdetr_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

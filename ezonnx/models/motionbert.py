@@ -36,8 +36,8 @@ class MotionBERT3D(Inferencer):
         self._check_backbone(identifier,[27,81,243])
         if onnx_path is None:
             # Initialize model
-            repo_id = f"bukuroo/MotionBERT-3d-ONNX"
-            filename = f"motionbert_3d_{identifier}.onnx"
+            repo_id = f"bukuroo/MotionBERT3D-ONNX"
+            filename = f"motionbert3d_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

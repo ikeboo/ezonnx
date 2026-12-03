@@ -11,13 +11,16 @@ class _DummySession:
         self.model_path = model_path
 
     def get_inputs(self):
-        if self.model_path.endswith("mini_spinnet.onnx"):
+        if self.model_path.endswith(rap_module.HF_SPINNET_FILENAME):
             return [
                 SimpleNamespace(name="pts"),
                 SimpleNamespace(name="kpts"),
                 SimpleNamespace(name="des_r"),
             ]
         return []
+
+    def get_outputs(self):
+        return [SimpleNamespace(name="features")]
 
 
 def test_rap_downloads_models_from_hf_when_paths_are_not_provided(monkeypatch):
@@ -38,7 +41,7 @@ def test_rap_downloads_models_from_hf_when_paths_are_not_provided(monkeypatch):
         (rap_module.HF_REPO_ID, rap_module.HF_SPINNET_FILENAME),
     ]
     assert model._flow_sess.model_path.endswith(rap_module.HF_FLOW_FILENAME)
-    assert model._spinnet_sess is not None
+    assert model._spinnet is not None
 
 
 def test_rap_call_returns_registered_point_cloud(monkeypatch):

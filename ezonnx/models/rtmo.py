@@ -11,7 +11,7 @@ class RTMO(Inferencer):
     """RTMO ONNX model for multi person detection and pose estimation.
 
     Args:
-        identifier (str): Model identifier, e.g., "n","s","m","l"
+        identifier (str): Model identifier, e.g., "t","s","m","l"
         thresh (float): Confidence threshold for filtering detections. Default is 0.3.
         size (int): Input image size for the model. Default is 640. must be a multiple of 16.
         iou_thresh (float): IoU threshold for Non-Maximum Suppression (NMS). Default is 0.45.
@@ -22,7 +22,7 @@ class RTMO(Inferencer):
         ::
             from ezonnx import RTMO
 
-            rtmo = RTMO("s")  # you can choose "n","s","m","l"
+            rtmo = RTMO("s")  # you can choose "t","s","m","l"
             result = rtmo("image.jpg")
 
             print(result.boxes)  # (N, 4) array of bounding boxes
@@ -41,10 +41,10 @@ class RTMO(Inferencer):
                  onnx_path:Optional[str]=None):
         
         if onnx_path is None:
-            self._check_backbone(identifier,["n","s","m","l"])
+            self._check_backbone(identifier,["t","s","m","l"])
             # Initialize model
             repo_id = f"bukuroo/RTMO-ONNX"
-            filename = f"rtmo-{identifier}.onnx"
+            filename = f"rtmo_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

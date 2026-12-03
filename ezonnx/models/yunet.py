@@ -49,7 +49,7 @@ class YuNet(Inferencer):
             self._check_quantize(quantize,["int8",None])
             # Initialize model
             repo_id = f"bukuroo/YuNet-ONNX"
-            filename = f"yunet.onnx"
+            filename = f"yunet_default.onnx"
             if quantize is not None:
                 filename = filename.replace(".onnx",f"_{quantize}.onnx")
             onnx_path = get_weights(repo_id, filename)

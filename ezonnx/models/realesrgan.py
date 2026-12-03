@@ -26,7 +26,7 @@ class RealESRGAN(Inferencer):
         if onnx_path is None:
             self._check_backbone(identifier,["x4plus"])
             repo_id = f"bukuroo/RealESRGAN-ONNX"
-            filename = f"real-esrgan-{identifier}-{size}.onnx"
+            filename = f"realesrgan_{identifier}-{size}.onnx"
             self.sess = self._download_and_compile(repo_id, filename,quantize)
         else:
             self.sess = self._compile_from_path(onnx_path)

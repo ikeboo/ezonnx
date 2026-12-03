@@ -56,8 +56,8 @@ except Exception:
         return decorator
 
 HF_REPO_ID = "bukuroo/RAP-ONNX"
-HF_FLOW_FILENAME = "rap_model_12.onnx"
-HF_SPINNET_FILENAME = "mini_spinnet.onnx"
+HF_FLOW_FILENAME = "rap_default_flow.onnx"
+HF_SPINNET_FILENAME = "rap_default_spinnet.onnx"
 
 
 # =============================================================================
@@ -259,8 +259,12 @@ class RAP:
             model_path=flow_model_path,
             hf_filename=HF_FLOW_FILENAME,
             label="flow",
-            local_fallbacks=["./weights/rap_flow_model.onnx", "./weights/rap_model_12.onnx"],
-            legacy_hf_aliases=["rap_flow_model.onnx"],
+            local_fallbacks=[
+                f"./weights/{HF_FLOW_FILENAME}",
+                "./weights/rap_flow_model.onnx",
+                "./weights/rap_model_12.onnx",
+            ],
+            legacy_hf_aliases=["rap_flow_model.onnx", "rap_model_12.onnx"],
         )
         self._flow_sess = ort.InferenceSession(
             flow_model_path,
@@ -274,7 +278,8 @@ class RAP:
                 model_path=spinnet_path,
                 hf_filename=HF_SPINNET_FILENAME,
                 label="SpinNet",
-                local_fallbacks=["./weights/mini_spinnet.onnx"],
+                local_fallbacks=[f"./weights/{HF_SPINNET_FILENAME}", "./weights/mini_spinnet.onnx"],
+                legacy_hf_aliases=["mini_spinnet.onnx"],
             )
         except FileNotFoundError:
             spinnet_path = None

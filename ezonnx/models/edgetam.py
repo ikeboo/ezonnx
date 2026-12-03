@@ -50,7 +50,7 @@ class EdgeTAMEncoder(SAM2Encoder):
         if onnx_path is None:
             # Initialize model
             repo_id = f"bukuroo/EdgeTAM-ONNX"
-            filename = f"edgetam_encoder.onnx"
+            filename = f"edgetam_default_encoder.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)
@@ -82,7 +82,7 @@ class EdgeTAMDecoder(SAM2Decoder):
                  onnx_path: Optional[str] = None) -> None:
         # Initialize model
         repo_id = f"bukuroo/EdgeTAM-ONNX"
-        filename = f"edgetam_decoder.onnx"
+        filename = f"edgetam_default_decoder.onnx"
         self.sess = self._download_and_compile(repo_id, filename)
 
         self.orig_im_size = orig_im_size if orig_im_size is not None else encoder_input_size

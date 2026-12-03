@@ -259,8 +259,8 @@ class ALIKED(Inferencer):
                               "16rot-top2k",
                               "32-top2k"])
         # Initialize model
-        repo_id = f"bukuroo/ALIKED-LightGlue-ONNX"
-        filename = f"aliked-n{identifier}-{size}.onnx"
+        repo_id = f"bukuroo/ALIKED-ONNX"
+        filename = f"aliked_{identifier}-{size}.onnx"
         self.sess = self._download_and_compile(repo_id, filename)
         self.input_name = self.sess.get_inputs()[0].name
         self.input_shape = self.sess.get_inputs()[0].shape[2:]

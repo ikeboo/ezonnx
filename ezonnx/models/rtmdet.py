@@ -49,7 +49,7 @@ class RTMDet(Inferencer):
                                              "m-coco","l-coco","x-coco"])
             # Initialize model
             repo_id = f"bukuroo/RTMDet-ONNX"
-            filename = f"rtmdet-{identifier}.onnx"
+            filename = f"rtmdet_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

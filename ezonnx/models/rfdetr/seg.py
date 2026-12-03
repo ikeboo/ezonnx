@@ -40,8 +40,8 @@ class RFDETRSeg(Inferencer):
         if onnx_path is None and identifier is not None:
             self._check_backbone(identifier,["preview"])
             # Initialize model
-            repo_id = f"bukuroo/RF-DETR-Seg-ONNX"
-            filename = f"rf-detr-seg-{identifier}.onnx"
+            repo_id = f"bukuroo/RFDETRSeg-ONNX"
+            filename = f"rfdetrseg_{identifier}.onnx"
             self.sess = self._download_and_compile(repo_id, filename)
         else:
             self.sess = self._compile_from_path(onnx_path)

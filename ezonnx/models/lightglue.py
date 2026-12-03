@@ -18,8 +18,8 @@ class LightGlue(Inferencer):
     def __init__(self,identifier):
         self._check_backbone(identifier,["aliked"])
         # Initialize model
-        repo_id = f"bukuroo/ALIKED-LightGlue-ONNX"
-        filename = f"lightglue_for_{identifier}.onnx"
+        repo_id = f"bukuroo/LightGlue-ONNX"
+        filename = f"lightglue_{identifier}.onnx"
         self.sess = self._download_and_compile(repo_id, filename)
 
     def __call__(self,

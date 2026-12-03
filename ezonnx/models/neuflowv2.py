@@ -17,7 +17,7 @@ class NeuFlowV2(Inferencer):
         self._check_backbone(identifier,["mixed","sintel","things"])
         # Initialize model
         repo_id = f"bukuroo/NeuFlowV2-ONNX"
-        filename = f"neuflow_{identifier}.onnx"
+        filename = f"neuflowv2_{identifier}.onnx"
         self.sess = self._download_and_compile(repo_id, filename)
         self._get_input_details()
         self._get_output_details()
