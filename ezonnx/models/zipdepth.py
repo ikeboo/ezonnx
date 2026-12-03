@@ -5,8 +5,8 @@ from ..core.inferencer import Inferencer
 from ..data_classes.image_processing import ImageProcessingResult
 from ..ops.preprocess import image_from_path, standard_preprocess
 
-_HF_REPO = "Jens-Duttke/ZipDepth-ONNX"
-_HF_FILENAME = "zipdepth_fp32_opset17.onnx"
+_HF_REPO = "bukuroo/ZipDepth-ONNX"
+_HF_FILENAME = "zipdepth_default.onnx"
 _STRIDE = 32
 
 

@@ -28,7 +28,7 @@ def test_hugging_face_weights(identifier):
     with patch.object(ZipDepth, "_download_and_compile", return_value=sess) as download:
         model = ZipDepth(identifier, cuda=False)
     download.assert_called_once_with(
-        "Jens-Duttke/ZipDepth-ONNX", "zipdepth_fp32_opset17.onnx", cuda=False
+        "bukuroo/ZipDepth-ONNX", "zipdepth_default.onnx", cuda=False
     )
     assert model.sess is sess
 
