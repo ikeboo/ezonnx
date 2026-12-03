@@ -49,7 +49,7 @@ print(res.class_token, res.patch_tokens)
     - YuNet (face and landmark detection)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
-    - ZipDepth (FP32)
+    - [ZipDepth (FP32)](examples/image_processing.ipynb)
 - [Background removal](examples/image_processing.ipynb)
     - RMBG1.4
     - ORMBG
