@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from ezonnx.data_classes.registered_point_cloud import RegisteredPointCloud
-from ezonnx.models.rap import rap as rap_module
+from ezonnx.models.rap import registration as rap_module
 
 
 class _DummySession:
