@@ -48,7 +48,7 @@ print(res.class_token, res.patch_tokens)
 - [Face recognition](examples/face_recognition.ipynb)
     - YuNet (face and landmark detection)
 - [Gaze estimation](examples/gaze_estimation.ipynb)
-    - GazeDetector (YuNet + Open Model Zoo)
+    - GazeDetector (Open Model Zoo, Qualcomm EyeGaze, or PINTO)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
     - [ZipDepth (FP32)](examples/image_processing.ipynb)
@@ -100,13 +100,15 @@ GazeDetector estimates per-face gaze and an approximate camera-facing flag:
 ```python
 from ezonnx import GazeDetector
 
-result = GazeDetector(camera_angle_threshold_deg=15)("examples/images/face.jpg")
+# Select "default", "qualcomm-eyegaze" or "pinto".
+result = GazeDetector("pinto", camera_angle_threshold_deg=15)("examples/images/face.jpg")
 print(result.gaze_vectors, result.looking_at_camera)
 ```
 
 `GazeResult.valid` is false for closed, missing, or unusable eyes. The
 camera-facing flag uses a configurable angular tolerance, not a calibrated
-confidence score. The four auxiliary weights are available from
+confidence score. The default gaze model and the shared head-pose, landmarks,
+and eye-state models are available from
 [bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
 ZipDepth and DepthAnythingV2 both return a `DepthResult` with relative inverse depth at the original image resolution:
 

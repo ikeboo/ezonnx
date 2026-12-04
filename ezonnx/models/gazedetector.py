@@ -8,6 +8,8 @@ from ..core.downloader import get_weights
 from ..core.inferencer import Inferencer
 from ..data_classes.gaze import GazeResult
 from ..ops.preprocess import image_from_path
+from ._pinto_gaze import get_pinto_gaze_weights, pinto_gaze_vector, preprocess_pinto_gaze
+from ._qualcomm_eyegaze import eye_vector, get_qualcomm_eyegaze_weights, preprocess_eye
 from .yunet import YuNet
 
 HF_REPO_ID = "bukuroo/GazeDetector-ONNX"
@@ -23,7 +25,12 @@ _CAMERA_Z_SIGN = -1
 
 
 class GazeDetector(Inferencer):
-    """Multi-face gaze estimation with YuNet and the Open Model Zoo ADAS models.
+    """Multi-face gaze estimation with YuNet and shared Open Model Zoo face models.
+
+    Select the gaze model with `identifier`: `"default"` uses Open Model Zoo
+    ADAS; `"qualcomm-eyegaze"` uses Qualcomm EyeGaze FP32; `"pinto"` uses the
+    screen-eye-tracking gaze graph (without screen projection or calibration).
+    An original local Qualcomm ONNX requires `eyegaze.data` next to the graph.
 
     `camera_angle_threshold_deg` is an angular tolerance, not a model confidence.
     Calibrate it for the camera and subjects. `face_onnx_path` and the four
@@ -44,8 +51,8 @@ class GazeDetector(Inferencer):
         camera_angle_threshold_deg: float = 15.0,
         cuda: bool = False,
     ) -> None:
-        if identifier is not None:
-            self._check_backbone(identifier, ["default"])
+        self.identifier = "default" if identifier is None else identifier
+        self._check_backbone(self.identifier, ["default", "qualcomm-eyegaze", "pinto"])
         if not 0 <= camera_angle_threshold_deg <= 90:
             raise ValueError("camera_angle_threshold_deg must be in [0, 90].")
         if not isinstance(face_size, int) or face_size < 32 or face_size % 32:
@@ -62,6 +69,11 @@ class GazeDetector(Inferencer):
             path = path if path is not None else get_weights(HF_REPO_ID, HF_FILENAMES[role])
             return ort.InferenceSession(path, sess_options=options, providers=providers)
 
+        if gaze_onnx_path is None:
+            if self.identifier == "qualcomm-eyegaze":
+                gaze_onnx_path = get_qualcomm_eyegaze_weights()
+            elif self.identifier == "pinto":
+                gaze_onnx_path = get_pinto_gaze_weights()
         self.gaze_model = load("gaze", gaze_onnx_path)
         self.head_pose_model = load("head-pose", head_pose_onnx_path)
         self.landmarks_model = load("landmarks", landmarks_onnx_path)
@@ -97,13 +109,18 @@ class GazeDetector(Inferencer):
     @staticmethod
     def _postprocess(output: np.ndarray, roll: float) -> tuple[np.ndarray, np.ndarray, float] | None:
         vector = np.asarray(output, dtype=np.float32).reshape(3).copy()
+        vector[2] *= _CAMERA_Z_SIGN
+        return GazeDetector._camera_result(vector, roll)
+
+    @staticmethod
+    def _camera_result(vector: np.ndarray, roll: float) -> tuple[np.ndarray, np.ndarray, float] | None:
         magnitude = float(np.linalg.norm(vector))
         if not np.isfinite(magnitude) or magnitude <= 1e-12:
             return None
-        vector /= magnitude
+        vector = vector / magnitude
         x, y, z = vector
         c, s = cos(radians(roll)), sin(radians(roll))
-        vector = np.array([x * c + y * s, -x * s + y * c, _CAMERA_Z_SIGN * z], np.float32)
+        vector = np.array([x * c + y * s, -x * s + y * c, z], np.float32)
         x, y, z = vector
         angles = np.array(
             [degrees(atan2(x, z)), degrees(atan2(y, hypot(x, z)))], dtype=np.float32
@@ -167,14 +184,22 @@ class GazeDetector(Inferencer):
             left, right = eye_images
             if left is None or right is None or not np.all(result.eye_open_scores[i] > 0.5):
                 continue
-            aligned_pose = pose[None].copy()
-            aligned_pose[0, 2] = 0
-            (output,) = self.gaze_model.run(None, {
-                "left_eye_image": self._preprocess(left),
-                "right_eye_image": self._preprocess(right),
-                "head_pose_angles": aligned_pose,
-            })
-            gaze = self._postprocess(output, float(pose[2]))
+            if self.identifier == "qualcomm-eyegaze":
+                gaze = self._estimate_qualcomm(left, right, float(pose[2]))
+            elif self.identifier == "pinto":
+                tensor = preprocess_pinto_gaze(image, result.eye_centers[i], float(face_w))
+                (mesh,) = self.gaze_model.run(["output"], {"input": tensor})
+                vector = pinto_gaze_vector(mesh)
+                gaze = self._camera_result(vector, 0) if vector is not None else None
+            else:
+                aligned_pose = pose[None].copy()
+                aligned_pose[0, 2] = 0
+                (output,) = self.gaze_model.run(None, {
+                    "left_eye_image": self._preprocess(left),
+                    "right_eye_image": self._preprocess(right),
+                    "head_pose_angles": aligned_pose,
+                })
+                gaze = self._postprocess(output, float(pose[2]))
             if gaze is not None:
                 vector, angles, camera_angle = gaze
                 result.gaze_vectors[i] = vector
@@ -183,3 +208,16 @@ class GazeDetector(Inferencer):
                 result.valid[i] = True
                 result.looking_at_camera[i] = camera_angle <= self.camera_angle_threshold_deg
         return result
+
+    def _estimate_qualcomm(
+        self, left: np.ndarray, right: np.ndarray, roll: float,
+    ) -> tuple[np.ndarray, np.ndarray, float] | None:
+        vectors = []
+        for eye, right_eye in ((left, False), (right, True)):
+            (output,) = self.gaze_model.run(
+                ["gaze_pitchyaw"], {"image": preprocess_eye(eye, right_eye=right_eye)}
+            )
+            if not np.isfinite(output).all():
+                return None
+            vectors.append(eye_vector(output, right_eye=right_eye))
+        return self._camera_result(np.mean(vectors, axis=0), roll)
