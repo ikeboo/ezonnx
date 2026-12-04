@@ -23,6 +23,8 @@ from ezonnx.models.yolo.seg import YOLOSeg
 from ezonnx.models.yolo26.seg import YOLO26Seg
 from ezonnx.models.yolo.obb import YOLOOBB
 from ezonnx.models.yunet import YuNet
+from ezonnx.models.gazedetector import GazeDetector
+from ezonnx.data_classes.gaze import GazeResult
 #pose
 from ezonnx.models.rtmpose import RTMPose
 from ezonnx.models.vitpose import ViTPose

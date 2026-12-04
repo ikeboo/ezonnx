@@ -47,6 +47,8 @@ print(res.class_token, res.patch_tokens)
     - MotionBERT 3d (3d pose estimation)
 - [Face recognition](examples/face_recognition.ipynb)
     - YuNet (face and landmark detection)
+- [Gaze estimation](examples/gaze_estimation.ipynb)
+    - GazeDetector (YuNet + Open Model Zoo)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
 - [Background removal](examples/image_processing.ipynb)
@@ -91,6 +93,20 @@ visualize_images(["Original image","DINOv3 PCA","DINOv2 PCA"],
                 [out_v3.original_img[...,::-1],out_v3.visualized_img, out_v2.visualized_img])
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
+
+GazeDetector estimates per-face gaze and an approximate camera-facing flag:
+
+```python
+from ezonnx import GazeDetector
+
+result = GazeDetector(camera_angle_threshold_deg=15)("examples/images/face.jpg")
+print(result.gaze_vectors, result.looking_at_camera)
+```
+
+`GazeResult.valid` is false for closed, missing, or unusable eyes. The
+camera-facing flag uses a configurable angular tolerance, not a calibrated
+confidence score. The four auxiliary weights are available from
+[bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
 
 Find more notebook samples in the [examples/](examples/) folder.
 
