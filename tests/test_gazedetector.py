@@ -98,3 +98,14 @@ def test_no_faces_and_invalid_gaze():
     assert model._postprocess(np.zeros(3), 0) is None
     with pytest.raises(ValueError, match="BGR"):
         model(image[..., 0])
+
+
+def test_large_eye_crop_is_area_resampled_before_normalization():
+    eye = np.zeros((320, 320, 3), dtype=np.uint8)
+    eye[::10] = (50, 100, 200)
+
+    tensor = GazeDetector._preprocess(eye, 32, eye_state=True)
+
+    assert tensor.shape == (1, 3, 32, 32)
+    expected = (np.array([5, 10, 20], dtype=np.float32) - 127) / 255
+    np.testing.assert_allclose(tensor[0], np.broadcast_to(expected[:, None, None], (3, 32, 32)))

@@ -31,22 +31,31 @@ class GazeResult(Result):
 
     def _visualize(self) -> np.ndarray:
         image = self.original_img.copy()
+        short_side = min(image.shape[:2])
+        line_width = max(2, short_side // 300)
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = max(0.45, short_side / 480)
+        text_thickness = max(1, line_width // 2)
         for i, box in enumerate(self.boxes):
             x1, y1, x2, y2 = np.rint(box).astype(int)
             color = (50, 210, 70) if self.looking_at_camera[i] else (30, 175, 255)
             if not self.valid[i]:
                 color = (150, 150, 150)
-            cv2.rectangle(image, (x1, y1), (x2, y2), color, 2)
+            cv2.rectangle(image, (x1, y1), (x2, y2), color, line_width)
             if not self.valid[i]:
                 continue
             label = f"{self.camera_angle_deg[i]:.1f} deg"
-            cv2.putText(image, label, (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.45, color, 1, cv2.LINE_AA)
+            (text_width, text_height), _ = cv2.getTextSize(label, font, font_scale, text_thickness)
+            label_x = min(x1, max(0, image.shape[1] - text_width))
+            label_y = max(text_height, y1 - 2 * line_width)
+            cv2.putText(image, label, (label_x, label_y), font, font_scale,
+                        color, text_thickness, cv2.LINE_AA)
             direction = self.gaze_vectors[i, :2] * np.array([1, -1])
+            arrow_length = max(7.5 * line_width, 0.45 * (x2 - x1))
             for eye in self.eye_centers[i]:
                 start = tuple(np.rint(eye).astype(int))
-                end = tuple(np.rint(eye + direction * max(15, 0.45 * (x2 - x1))).astype(int))
-                cv2.circle(image, start, 2, color, -1, cv2.LINE_AA)
+                end = tuple(np.rint(eye + direction * arrow_length).astype(int))
+                cv2.circle(image, start, line_width, color, -1, cv2.LINE_AA)
                 if start != end:
-                    cv2.arrowedLine(image, start, end, color, 2, cv2.LINE_AA, tipLength=0.25)
+                    cv2.arrowedLine(image, start, end, color, line_width, cv2.LINE_AA, tipLength=0.25)
         return image

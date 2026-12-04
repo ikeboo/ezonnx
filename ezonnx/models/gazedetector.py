@@ -72,7 +72,9 @@ class GazeDetector(Inferencer):
 
     @staticmethod
     def _preprocess(image: np.ndarray, size: int = 60, eye_state: bool = False) -> np.ndarray:
-        resized = cv2.resize(image, (size, size), interpolation=cv2.INTER_CUBIC)
+        # Area resampling averages the crop when shrinking to the model's input size.
+        interpolation = cv2.INTER_AREA if image.shape[0] > size else cv2.INTER_CUBIC
+        resized = cv2.resize(image, (size, size), interpolation=interpolation)
         tensor = resized.transpose(2, 0, 1)[None].astype(np.float32, order="C")
         if eye_state:
             tensor -= 127.0
