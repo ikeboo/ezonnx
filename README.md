@@ -48,7 +48,7 @@ print(res.class_token, res.patch_tokens)
 - [Face recognition](examples/face_recognition.ipynb)
     - YuNet (face and landmark detection)
 - [Gaze estimation](examples/gaze_estimation.ipynb)
-    - GazeDetector (Open Model Zoo or Qualcomm EyeGaze)
+    - GazeDetector (Open Model Zoo, Qualcomm EyeGaze, or PINTO)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
 - [Background removal](examples/image_processing.ipynb)
@@ -99,8 +99,8 @@ GazeDetector estimates per-face gaze and an approximate camera-facing flag:
 ```python
 from ezonnx import GazeDetector
 
-# Use "default" for Open Model Zoo ADAS, or "qualcomm-eyegaze" for Qualcomm EyeGaze.
-result = GazeDetector("qualcomm-eyegaze", camera_angle_threshold_deg=15)("examples/images/face.jpg")
+# Select "default", "qualcomm-eyegaze" or "pinto".
+result = GazeDetector("pinto", camera_angle_threshold_deg=15)("examples/images/face.jpg")
 print(result.gaze_vectors, result.looking_at_camera)
 ```
 
@@ -112,7 +112,12 @@ and eye-state models are available from
 The Qualcomm variant automatically downloads and caches the official FP32 ONNX
 bundle linked by [qualcomm/EyeGaze](https://huggingface.co/qualcomm/EyeGaze).
 For a local Qualcomm model, pass `gaze_onnx_path` and keep `eyegaze.data` beside
-the original ONNX file.
+the original ONNX file. The `pinto` variant estimates gaze from a single
+crop centered between both eyes. It downloads and caches the ~185 MiB
+`gaze_Nx3x160x160.onnx` model from the
+[PINTO0309 release](https://github.com/PINTO0309/screen-eye-tracking/releases/tag/onnx)
+or accepts a local `gaze_onnx_path`. It reuses YuNet and the shared Open Model Zoo
+models; desktop overlay, screen coordinates and calibration are not included.
 
 Find more notebook samples in the [examples/](examples/) folder.
 
