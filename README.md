@@ -48,7 +48,7 @@ print(res.class_token, res.patch_tokens)
 - [Face recognition](examples/face_recognition.ipynb)
     - YuNet (face and landmark detection)
 - [Gaze estimation](examples/gaze_estimation.ipynb)
-    - GazeDetector (YuNet + Open Model Zoo)
+    - GazeDetector (Open Model Zoo or Qualcomm EyeGaze)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
 - [Background removal](examples/image_processing.ipynb)
@@ -99,14 +99,20 @@ GazeDetector estimates per-face gaze and an approximate camera-facing flag:
 ```python
 from ezonnx import GazeDetector
 
-result = GazeDetector(camera_angle_threshold_deg=15)("examples/images/face.jpg")
+# Use "default" for Open Model Zoo ADAS, or "qualcomm-eyegaze" for Qualcomm EyeGaze.
+result = GazeDetector("qualcomm-eyegaze", camera_angle_threshold_deg=15)("examples/images/face.jpg")
 print(result.gaze_vectors, result.looking_at_camera)
 ```
 
 `GazeResult.valid` is false for closed, missing, or unusable eyes. The
 camera-facing flag uses a configurable angular tolerance, not a calibrated
-confidence score. The four auxiliary weights are available from
+confidence score. The default gaze model and the shared head-pose, landmarks,
+and eye-state models are available from
 [bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
+The Qualcomm variant automatically downloads and caches the official FP32 ONNX
+bundle linked by [qualcomm/EyeGaze](https://huggingface.co/qualcomm/EyeGaze).
+For a local Qualcomm model, pass `gaze_onnx_path` and keep `eyegaze.data` beside
+the original ONNX file.
 
 Find more notebook samples in the [examples/](examples/) folder.
 
