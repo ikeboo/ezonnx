@@ -51,6 +51,7 @@ print(res.class_token, res.patch_tokens)
     - GazeDetector (Open Model Zoo, Qualcomm EyeGaze, or PINTO)
 - [Depth estimation](examples/image_processing.ipynb)
     - DepthAnythingV2
+    - [ZipDepth (FP32)](examples/image_processing.ipynb)
 - [Background removal](examples/image_processing.ipynb)
     - RMBG1.4
     - ORMBG
@@ -109,15 +110,19 @@ camera-facing flag uses a configurable angular tolerance, not a calibrated
 confidence score. The default gaze model and the shared head-pose, landmarks,
 and eye-state models are available from
 [bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
-The Qualcomm variant automatically downloads and caches the official FP32 ONNX
-bundle linked by [qualcomm/EyeGaze](https://huggingface.co/qualcomm/EyeGaze).
-For a local Qualcomm model, pass `gaze_onnx_path` and keep `eyegaze.data` beside
-the original ONNX file. The `pinto` variant estimates gaze from a single
-crop centered between both eyes. It downloads and caches the ~185 MiB
-`gaze_Nx3x160x160.onnx` model from the
-[PINTO0309 release](https://github.com/PINTO0309/screen-eye-tracking/releases/tag/onnx)
-or accepts a local `gaze_onnx_path`. It reuses YuNet and the shared Open Model Zoo
-models; desktop overlay, screen coordinates and calibration are not included.
+ZipDepth and DepthAnythingV2 both return a `DepthResult` with relative inverse depth at the original image resolution:
+
+```python
+from ezonnx import ZipDepth
+
+model = ZipDepth(size=384)  # or ZipDepth(onnx_path="zipdepth_default.onnx")
+result = model("examples/images/office.jpg")
+print(result.inverse_depth.shape)  # Original image height and width; larger means nearer
+# result.normalized_inverse_depth: per-image normalized float map [0, 1]
+# result.visualized_img: uint8 BGR visualization with the Plasma colormap
+```
+
+The default FP32 weights are fetched from [bukuroo/ZipDepth-ONNX](https://huggingface.co/bukuroo/ZipDepth-ONNX). This is a mirror of [Jens Duttke’s FP32 export](https://huggingface.co/Jens-Duttke/ZipDepth-ONNX).
 
 Find more notebook samples in the [examples/](examples/) folder.
 

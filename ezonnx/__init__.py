@@ -34,7 +34,9 @@ from ezonnx.models.rtmw3d import RTMW3D
 from ezonnx.models.rtmo import RTMO
 from ezonnx.models.motionbert import MotionBERT3D
 # others
+from ezonnx.data_classes.depth import DepthResult
 from ezonnx.models.depthanythingv2 import DepthAnythingV2
+from ezonnx.models.zipdepth import ZipDepth
 from ezonnx.models.lama import LaMa
 from ezonnx.models.neuflowv2 import NeuFlowV2
 from ezonnx.models.realesrgan import RealESRGAN
