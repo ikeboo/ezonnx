@@ -1,27 +1,20 @@
-from typing import Tuple, Union, Optional
+from os import PathLike
+from typing import Tuple, Optional
 import cv2
 import numpy as np
 
-def image_from_path(image: Union[str, np.ndarray],
-                    gray_scale=False) -> np.ndarray:
-    """Load image from file path or return the image if it's already an array.
-
-    Args:
-        image (Union[str, np.ndarray]): Input image path or image array.
-    
-    Returns:
-        np.ndarray: Loaded image array in BGR format.
-    """
-    if gray_scale:
-        flag = cv2.IMREAD_GRAYSCALE
-    else:
-        flag = cv2.IMREAD_COLOR
-    if isinstance(image, str):
-        # get image from file path
-        image = cv2.imread(image, flag)
-    if image is None:
-        raise ValueError("Failed to read image. Check the file path or image format.")
+def image_from_path(image: str | PathLike[str] | np.ndarray, gray_scale: bool = False) -> np.ndarray:
+    """Read an image in BGR or grayscale, or use the caller's array."""
+    if isinstance(image, (str, PathLike)):
+        flag = cv2.IMREAD_GRAYSCALE if gray_scale else cv2.IMREAD_COLOR
+        path = str(image)
+        image = cv2.imread(path, flag)
+        if image is None:
+            raise ValueError(f"Failed to read image {path!r}.")
+    if not isinstance(image, np.ndarray) or not image.size:
+        raise ValueError("Expected an image path or a non-empty NumPy array.")
     return image
+
 
 def standard_preprocess(image: np.ndarray, 
                         size: Optional[Tuple[int,int]]=None,
@@ -61,35 +54,20 @@ def standard_preprocess(image: np.ndarray,
     image = np.expand_dims(image, axis=0)
     return image
 
-def resize_with_aspect_ratio(image:np.ndarray, 
-                             size:int, 
-                             interpolation=cv2.INTER_LINEAR
-                             ) -> Tuple[np.ndarray, float]:
-    """Resizes an image while maintaining aspect ratio and pads it.
-    
-    Args:
-        image (np.ndarray): Input image array.
-        size (int): Desired size for the longest side of the image.
-        interpolation: Interpolation method for resizing. Default is cv2.INTER_LINEAR.
-    
-    Returns:
-        Tuple[np.ndarray, float]: Resized and padded image, and the scaling ratio.
-    """
+def resize_with_aspect_ratio(
+    image: np.ndarray, size: int | tuple[int, int], interpolation: int = cv2.INTER_LINEAR
+) -> tuple[np.ndarray, float]:
+    """Resize into a (width, height) canvas with padding on the bottom and right."""
+    width, height = (size, size) if isinstance(size, int) else size
     original_height, original_width = image.shape[:2]
-    ratio = min(size / original_width, size / original_height)
-    new_width = int(original_width * ratio)
-    new_height = int(original_height * ratio)
+    ratio = min(width / original_width, height / original_height)
+    new_width = max(1, int(original_width * ratio))
+    new_height = max(1, int(original_height * ratio))
+    resized = cv2.resize(image, (new_width, new_height), interpolation=interpolation)
+    padded = np.zeros((height, width, *image.shape[2:]), dtype=image.dtype)
+    padded[:new_height, :new_width] = resized
+    return padded, ratio
 
-    # Resize the image
-    resized_image = cv2.resize(image, (new_width, new_height), interpolation=interpolation)
-
-    # Create a new image with the desired size and pad the resized image onto it
-    padded_image = np.zeros((size, size, 3), dtype=np.uint8)  # Assuming 3 channels (RGB)
-    # x_offset = (size - new_width) // 2
-    # y_offset = (size - new_height) // 2
-    padded_image[:new_height, : new_width] = resized_image
-
-    return padded_image, ratio
 
 def letterbox(image: np.ndarray,
                    size: int,
@@ -98,12 +76,10 @@ def letterbox(image: np.ndarray,
                    ) -> Tuple[np.ndarray, float]:
     """
     単一パスでリサイズ+パディング（レターボックス）。中間画像を作らずwarpAffineで直接描画。
-    Returns: padded_image, ratio, (x_offset, y_offset)
+    Returns: padded_image, ratio.
     """
     h, w = image.shape[:2]
     ratio = min(size / w, size / h)
-    new_w = max(1, int(w * ratio))
-    new_h = max(1, int(h * ratio))
 
     # 変換行列（拡大縮小 + 平行移動）
     M = np.array([[ratio, 0, 0],

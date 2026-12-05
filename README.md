@@ -77,21 +77,59 @@ pip install git+https://github.com/ikeboo/ezonnx.git
 
 ## ⚡ Quick Start
 
-Ready-to-use sample code for image classification and object detection.
+Pass an image path or a NumPy BGR image as the first input. For published
+weights, the first constructor argument is the variant `identifier`.
+Use `onnx_path` for a local model and role-specific paths for a local bundle.
 
 ```python
-from ezonnx import DINOv2,DINOv3,visualize_images
+from ezonnx import DINOv3, SAM2, YOLO
 
-img_path = "images/cat.jpg"
+features = DINOv3("vits16", size=768)("examples/images/cat.jpg")
 
-dinov3 = DINOv3("vits16", size=768)
-dinov2 = DINOv2("small", size=768)
+detector = YOLO(onnx_path="weights/detector.onnx", conf_thresh=0.25)
+detections = detector(input="examples/images/surf.jpg")
+print(detections.boxes, detections.labels, detections.scores)
 
-out_v3 = dinov3(img_path)
-out_v2 = dinov2(img_path)
+segmenter = SAM2(
+    encoder_onnx_path="weights/encoder.onnx",
+    decoder_onnx_path="weights/decoder.onnx",
+)
+segmentation = segmenter("examples/images/cat.jpg", box=(30, 40, 250, 250))
+print(segmentation.masks.shape, segmentation.object_ids)
+```
 
-visualize_images(["Original image","DINOv3 PCA","DINOv2 PCA"],
-                [out_v3.original_img[...,::-1],out_v3.visualized_img, out_v2.visualized_img])
+Additional inference inputs are keyword-only. Use `target=` for image pairs,
+`mask=` for inpainting, `texts=` for zero-shot classification, and `boxes=`
+to supply person boxes to a top-down pose model. For a fully local OCR bundle,
+pass `det_onnx_path`, `rec_onnx_path`, `cls_onnx_path`, and `dict_path`.
+A local SigLIP2 bundle uses `vision_onnx_path`, `text_onnx_path`, and a
+`tokenizer_path` directory. Supply `size=` for a dynamic local vision graph.
+
+Every inferencer returns a `Result`. Image visualizations use BGR, and
+`visualize_images` accepts them directly. Detection labels are integer class
+IDs. Axis-aligned boxes use `(x1, y1, x2, y2)` in original-image pixels.
+Pose results expose `keypoints` and `keypoint_scores`. Classification exposes
+`class_id`, `score`, and `logits`. Image processing exposes `processed_img`,
+with a `mask` when available. Optical flow reports displacement from the input
+to the target in original-image pixels.
+
+Published variants that differ by fixed input size include that size in the
+identifier, for example `RealESRGAN("x4plus-128")` and
+`ALIKED("16rot-top1k-640")`. Use `MotionBERT3D("27")` for the 27-frame weights.
+For local ONNX files with external tensor data, keep the companion files at
+the relative paths referenced by the ONNX graph.
+
+```python
+from ezonnx import DINOv2, DINOv3, visualize_images
+
+image = "examples/images/cat.jpg"
+v3 = DINOv3("vits16", size=768)(image)
+v2 = DINOv2("small", size=768)(image)
+
+visualize_images(
+    ["Original image", "DINOv3 PCA", "DINOv2 PCA"],
+    [v3.original_img, v3.visualized_img, v2.visualized_img],
+)
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
 

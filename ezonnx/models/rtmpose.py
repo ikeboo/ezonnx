@@ -1,201 +1,163 @@
-from typing import Any,Tuple,Dict,List,Union,Optional
+from collections.abc import Callable, Sequence
+from typing import Tuple
 
 import cv2
 import numpy as np
-from ezonnx.core.inferencer import Inferencer
+
+from ..core.inferencer import Inferencer
+from ..data_classes.object_detection import ObjectDetectionResult, PoseDetectionResult
+from ..ops.preprocess import image_from_path
 from .rtmdet import RTMDet
-from ..data_classes.object_detection import ObjectDetectionResult,PoseDetectionResult
-from ..ops.preprocess import standard_preprocess, image_from_path
+
 
 class RTMPose(Inferencer):
-    """RTMPose ONNX model for multi person pose estimation.
-    For person detection, RTMDet "m-person" model will be used by default.
+    """Estimate keypoints inside person boxes supplied by a detector or the caller."""
 
-    Args:
-        identifier (str): Model identifier, e.g., "s","m","l","x","m-hand","m-wholebody"
-        person_detector (Optional[Inferencer]): Pre-trained person detector. If None, RTMDet "m-person" model will be used.
-        kpt_thresh (float): Keypoint confidence threshold for filtering keypoints. Default is 0.3.
-        iou_thresh (float): IoU threshold for Non-Maximum Suppression (NMS) in person detection. Default is 0.6.
-        onnx_path (Optional[str]): Path to a local ONNX model file. If provided, the model will be loaded from this path instead of downloading. Default is None.
-    
-    Examples:
-        Usage example:
-        ::
-            from ezonnx import RTMPose
-            model = RTMPose("m")  # you can choose "s","m","l","x","m-hand","m-wholebody"
-            result = model("image.jpg")
-            print(result.boxes)  # (N, 4) array of bounding boxes
-            print(result.kpts)  # (N,17,2) array of keypoints for each box
-            print(result.scores)  # (N,) array of confidence scores
-            print(result.kpt_scores)  # (N,17) array of keypoint confidence scores
-            print(result.visualized_img)  # (H, W, 3) image with keypoints and skeleton drawn
+    repo_id = "bukuroo/RTMPose-ONNX"
+    model_slug = "rtmpose"
+    identifiers = ("s", "m", "l", "x", "m-hand", "m-wholebody")
+    default_identifier = "m"
+    default_keypoint_count = 17
+    coordinate_count = 2
+    default_iou_thresh = 0.6
 
-    """
-    def __init__(self,
-                 identifier:str="m",
-                 person_detector:Optional[Inferencer]=None,
-                 kpt_thresh = 0.3,
-                 iou_thresh = 0.6,
-                 onnx_path:Optional[str]=None):
-        # person detector
-        if person_detector is None:
-            self._person_det = RTMDet("m-person",iou_thresh=iou_thresh)
-        else:
-            self._person_det = person_detector
-        
-        # build
-        self._check_backbone(identifier,["s","m","l","x",
-                                         "m-hand","m-wholebody"])
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        onnx_path: str | None = None,
+        person_detector: Callable[[np.ndarray], ObjectDetectionResult] | None = None,
+        person_detector_onnx_path: str | None = None,
+        person_label: int | None = None,
+        keypoint_thresh: float = 0.3,
+        iou_thresh: float | None = None,
+        quantize: str | None = None,
+        cuda: bool = True,
+    ) -> None:
+        if person_detector is not None and person_detector_onnx_path is not None:
+            raise ValueError("Supply either person_detector or person_detector_onnx_path.")
         if onnx_path is None:
-            # Initialize model
-            repo_id = f"bukuroo/RTMPose-ONNX"
-            filename = f"rtmpose_{identifier}.onnx"
-            self.sess = self._download_and_compile(repo_id, filename)
+            identifier = self.default_identifier if identifier is None else identifier
+            self._check_identifier(identifier, self.identifiers)
+            self.sess = self._load_published(identifier, quantize, cuda=cuda)
         else:
-            self.sess = self._compile_from_path(onnx_path)
-        h,w = self.sess.get_inputs()[0].shape[2:]
-        self.input_size_wh = (w,h)
-        self.kpt_thresh = kpt_thresh
+            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
 
-    def __call__(self,image:Union[str, np.ndarray])-> PoseDetectionResult:
-        """Run inference on the input image.
+        model_input = self.sess.get_inputs()[0]
+        height, width = model_input.shape[2:]
+        self.input_size_wh = (width, height)
+        self.input_name = model_input.name
+        keypoint_count = self.sess.get_outputs()[0].shape[1]
+        if isinstance(keypoint_count, int):
+            self._keypoint_count = keypoint_count
+        else:
+            self._keypoint_count = {"m-hand": 21, "m-wholebody": 133}.get(
+                identifier, self.default_keypoint_count
+            )
+        self.keypoint_thresh = keypoint_thresh
+        self._person_label = person_label
+        self._person_detector = person_detector
+        self._person_detector_onnx_path = person_detector_onnx_path
+        self._iou_thresh = self.default_iou_thresh if iou_thresh is None else iou_thresh
+        self._cuda = cuda
 
-        Args:
-            image (Union[str, np.ndarray]): Input image path or image array.
-        
-        Returns:
-            PoseDetectionResult: Inference result containing boxes and classes.
-        """
-        image = image_from_path(image)
-        # detect person
-        det_result:ObjectDetectionResult = self._person_det(image)
-        boxes = det_result.boxes
-        box_scores = det_result.scores
-        classes = det_result.classes
-        # filter boxes if person detector is not RTMDet
-        if not isinstance(self._person_det,RTMDet):
-            boxes = boxes[classes==1]
-            box_scores = box_scores[classes==1]
-        if len(boxes)==0:
-            kpts = np.empty((0,17,2))
-            kpt_scores = np.empty((0,17))
-
-        for box in boxes:
-            kpt,kpt_score = self.estimate_keypoints(box,image)
-            if 'kpts' in locals():
-                kpts = np.vstack([kpts,kpt])
-            else:
-                kpts = kpt
-            if 'kpt_scores' in locals():
-                kpt_scores = np.vstack([kpt_scores,kpt_score])
-            else:
-                kpt_scores = kpt_score
-
-        return PoseDetectionResult(
-            original_img = image,
-            boxes = boxes,
-            kpts = kpts,
-            scores = box_scores,
-            kpt_scores=kpt_scores,
-            kpt_thresh = self.kpt_thresh
+    def _load_published(self, identifier: str, quantize: str | None, *, cuda: bool):
+        self._check_quantize(quantize, (None,))
+        return self._download_and_compile(
+            self.repo_id, f"{self.model_slug}_{identifier}.onnx", cuda=cuda
         )
 
-    def _preprocess(self,
-        img: np.ndarray, 
-        input_size_wh: Tuple[int, int] = (192, 256),
-        padding=1.0
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Do preprocessing for RTMPose model inference.
+    def __call__(
+        self,
+        input: str | np.ndarray,
+        *,
+        boxes: np.ndarray | Sequence[Sequence[float]] | None = None,
+    ) -> PoseDetectionResult:
+        image = image_from_path(input)
+        if boxes is None:
+            if self._person_detector is None:
+                self._person_detector = RTMDet(
+                    "m-person", onnx_path=self._person_detector_onnx_path,
+                    iou_thresh=self._iou_thresh, cuda=self._cuda,
+                )
+            detections = self._person_detector(image)
+            boxes = detections.boxes
+            scores = detections.scores
+            if self._person_label is not None:
+                selected = detections.labels == self._person_label
+                boxes, scores = boxes[selected], scores[selected]
+        else:
+            boxes = np.asarray(boxes, dtype=np.float32)
+            if boxes.size == 0:
+                boxes = boxes.reshape(0, 4)
+            if boxes.ndim != 2 or boxes.shape[1] != 4:
+                raise ValueError("boxes must have shape (N, 4) in xyxy order.")
+            scores = np.ones(len(boxes), dtype=np.float32)
 
-        Args:
-            img (np.ndarray): Input image in shape.
-            input_size_wh (tuple): Input image size in shape (w, h).
+        height, width = image.shape[:2]
+        finite = np.isfinite(boxes).all(axis=1)
+        boxes, scores = boxes[finite], scores[finite]
+        boxes = np.clip(boxes, 0, [width, height, width, height])
+        pixels = boxes.astype(int)
+        valid = (pixels[:, 2:] > pixels[:, :2]).all(axis=1)
+        boxes, scores = boxes[valid], scores[valid]
+        output = [self._estimate_keypoints(image, box) for box in boxes]
+        return self._postprocess(output, original_img=image, boxes=boxes, scores=scores)
 
-        Returns:
-            tuple:
-            - resized_img (np.ndarray): Preprocessed image.
-            - center (np.ndarray): Center of image.
-            - scale (np.ndarray): Scale of image.
-        """
-        # get shape of image
-        img_shape = img.shape[:2]
-        bbox = np.array([0, 0, img_shape[1], img_shape[0]])
+    def _preprocess(
+        self, input: str | np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        image = image_from_path(input)
+        height, width = image.shape[:2]
+        center, scale = self._bbox_xyxy2cs(np.array([0, 0, width, height]))
+        resized, scale = self._top_down_affine(self.input_size_wh, scale, center, image)
+        # These exports take BGR channels with pixel-space normalization.
+        mean = np.array([123.675, 116.28, 103.53], dtype=np.float32)
+        std = np.array([58.395, 57.12, 57.375], dtype=np.float32)
+        tensor = ((resized - mean) / std).transpose(2, 0, 1)[None]
+        return tensor, center, scale
 
-        # get center and scale
-        center, scale = self._bbox_xyxy2cs(bbox, padding=padding)
+    def _estimate_keypoints(
+        self, image: np.ndarray, box: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        x1, y1, x2, y2 = box.astype(int)
+        tensor, center, scale = self._preprocess(image[y1:y2, x1:x2])
+        output = self.sess.run(None, {self.input_name: tensor})
+        keypoints, scores = self._decode_keypoints(output, center=center, scale=scale)
+        keypoints[..., :2] += (x1, y1)
+        return keypoints[0], scores.reshape(-1)
 
-        # do affine transformation
-        resized_img, scale = self._top_down_affine(input_size_wh, scale, center, img)
+    def _decode_keypoints(
+        self, output: list[np.ndarray], *, center: np.ndarray, scale: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        keypoints, scores = self._decode(*output, simcc_split_ratio=2.0)
+        return keypoints / self.input_size_wh * scale + center - scale / 2, scores
 
-        # normalize image
-        mean = np.array([123.675, 116.28, 103.53])
-        std = np.array([58.395, 57.12, 57.375])
-        resized_img = (resized_img - mean) / std
-        resized_img = np.transpose(resized_img, [2, 0, 1])
-        resized_img = resized_img.astype("float32")[None, :]
-
-        return resized_img, center, scale
-
-    def estimate_keypoints(self,
-                           box:np.ndarray,
-                           frame:np.ndarray
-                           )-> Tuple[np.ndarray,np.ndarray]:
-        """Crop the person area and estimate keypoints.
-        
-        Args:
-            box (np.ndarray): Bounding box in shape (4,), formatted as
-                (left, top, right, bottom)
-            frame (np.ndarray): Original image.
-
-        Returns:
-            tuple:
-            - keypoints (np.ndarray): Estimated keypoints in shape (1, n_keypoints, 2).
-            - scores (np.ndarray): Model predict scores of each key points.
-        """
-        frame_cropped = frame[int(box[1]):int(box[3]),int(box[0]):int(box[2]),:]
-        # h, w = self.sess.get_inputs()[0].shape[2:]
-        # model_input_size = (w, h)
-
-        # preprocessing
-        input_tensor, center, scale = self._preprocess(frame_cropped, self.input_size_wh)
-        outputs = self.sess.run(None, {self.sess.get_inputs()[0].name: input_tensor})
-        # postprocessing
-        keypoints, scores = self._postprocess(outputs, self.input_size_wh, center, scale)
-        # convert coordinates to original
-        keypoints[0][:,0]+=int(box[0])
-        keypoints[0][:,1]+=int(box[1])
-        return keypoints,scores
-
-
-    def _postprocess(self,
-                    outputs: List[np.ndarray],
-                    model_input_size: Tuple[int, int],
-                    center: Tuple[int, int],
-                    scale: Tuple[int, int],
-                    simcc_split_ratio: float = 2.0
-                    ) -> Tuple[np.ndarray, np.ndarray]:
-        """Postprocess for RTMPose model output.
-
-        Args:
-            outputs (np.ndarray): Output of RTMPose model.
-            model_input_size (tuple): RTMPose model Input image size.
-            center (tuple): Center of bbox in shape (x, y).
-            scale (tuple): Scale of bbox in shape (w, h).
-            simcc_split_ratio (float): Split ratio of simcc.
-
-        Returns:
-            tuple:
-            - keypoints (np.ndarray): Rescaled keypoints.
-            - scores (np.ndarray): Model predict scores.
-        """
-        # use simcc to decode
-        simcc_x, simcc_y = outputs
-        keypoints, scores = self._decode(simcc_x, simcc_y, simcc_split_ratio)
-
-        # rescale keypoints
-        keypoints = keypoints / model_input_size * scale + center - scale / 2
-
-        return keypoints, scores
+    def _postprocess(
+        self,
+        output: list[tuple[np.ndarray, np.ndarray]],
+        *,
+        original_img: np.ndarray,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+    ) -> PoseDetectionResult:
+        if output:
+            points, confidence = zip(*output)
+            keypoints = np.asarray(points, dtype=np.float32)
+            keypoint_scores = np.asarray(confidence, dtype=np.float32)
+        else:
+            keypoints = np.empty(
+                (0, self._keypoint_count, self.coordinate_count), dtype=np.float32
+            )
+            keypoint_scores = np.empty((0, self._keypoint_count), dtype=np.float32)
+        return PoseDetectionResult(
+            original_img=original_img,
+            boxes=boxes.astype(np.float32, copy=False),
+            scores=scores,
+            keypoints=keypoints,
+            keypoint_scores=keypoint_scores,
+            keypoint_thresh=self.keypoint_thresh,
+        )
 
     def _bbox_xyxy2cs(self,bbox: np.ndarray,
                     padding: float = 1.) -> Tuple[np.ndarray, np.ndarray]:

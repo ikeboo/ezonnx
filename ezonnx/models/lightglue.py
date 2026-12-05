@@ -1,57 +1,64 @@
-from typing import Tuple, Union
-import onnxruntime as ort
 import numpy as np
-import cv2
-import matplotlib.pyplot as plt
 
-from ..ops.preprocess import image_from_path
-from ..data_classes.keypoint_detection import KeypointDetectionResult
 from ..core.inferencer import Inferencer
+from ..data_classes.image_matching import ImageMatchingResult
+from ..data_classes.keypoint_detection import KeypointDetectionResult
+
 
 class LightGlue(Inferencer):
-    """LightGlue ONNX model for local feature matching.
+    """Match local features stored in two KeypointDetectionResult objects."""
 
-    Args:
-        identifier (str): Model identifier, e.g., "aliked"
-    """
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        onnx_path: str | None = None,
+        conf_thresh: float = 0.2,
+        cuda: bool = True,
+    ) -> None:
+        if onnx_path is None:
+            identifier = "aliked" if identifier is None else identifier
+            self._check_identifier(identifier, ("aliked",))
+            self.sess = self._download_and_compile(
+                "bukuroo/LightGlue-ONNX", f"lightglue_{identifier}.onnx", cuda=cuda
+            )
+        else:
+            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+        self.conf_thresh = conf_thresh
 
-    def __init__(self,identifier):
-        self._check_backbone(identifier,["aliked"])
-        # Initialize model
-        repo_id = f"bukuroo/LightGlue-ONNX"
-        filename = f"lightglue_{identifier}.onnx"
-        self.sess = self._download_and_compile(repo_id, filename)
+    def __call__(
+        self, input: KeypointDetectionResult, *, target: KeypointDetectionResult
+    ) -> ImageMatchingResult:
+        output = self.sess.run(None, self._preprocess(input, target=target))
+        return self._postprocess(output, source=input, target=target)
 
-    def __call__(self,
-                 kpts0,kpts1,
-                 descs0,descs1,
-                 m_thresh:float=0.2
-                 )-> Tuple[np.ndarray,np.ndarray,np.ndarray]:
-        """Run inference on the input keypoints and descriptors.
-        Number of keypoints in image 0 and 1 must be the same as those used in LightGlue model.
+    def _preprocess(
+        self, input: KeypointDetectionResult, *, target: KeypointDetectionResult
+    ) -> dict[str, np.ndarray]:
+        return {
+            "kpts0": input.normalized_keypoints[None],
+            "kpts1": target.normalized_keypoints[None],
+            "desc0": input.descriptors[None],
+            "desc1": target.descriptors[None],
+        }
 
-        Args:
-            kpts0 (np.ndarray): Normalized(-1 to 1) Keypoints from image 0, shape (N, 2).
-            kpts1 (np.ndarray): Normalized(-1 to 1) Keypoints from image 1, shape (N, 2).
-            descs0 (np.ndarray): Descriptors from image 0, shape (N, D).
-            descs1 (np.ndarray): Descriptors from image 1, shape (N, D).
-            m_thresh (float): Matching confidence threshold.
-
-        Returns:
-            Tuple[np.ndarray, np.ndarray]: Matched pairs and their confidence scores.
-        """
-        matches,confs = self.sess.run(None,
-            {
-                "kpts0": kpts0[None,:], # add batch dimension
-                "kpts1": kpts1[None,:],
-                "desc0": descs0[None,:],
-                "desc1": descs1[None,:],
-            },)
-        mask = confs>m_thresh
-        return matches[mask], confs[mask]
-    
-    def _preprocess(self):
-        pass
-
-    def _postprocess(self):
-        pass
+    def _postprocess(
+        self,
+        output: list[np.ndarray],
+        *,
+        source: KeypointDetectionResult,
+        target: KeypointDetectionResult,
+    ) -> ImageMatchingResult:
+        matches, scores = output
+        matches = np.asarray(matches, dtype=np.int64).reshape(-1, 2)
+        scores = scores.reshape(-1)
+        keep = scores >= self.conf_thresh
+        matches = matches[keep]
+        return ImageMatchingResult(
+            original_img=source.original_img,
+            target_img=target.original_img,
+            matches=matches,
+            keypoints=source.keypoints[matches[:, 0]],
+            target_keypoints=target.keypoints[matches[:, 1]],
+            scores=scores[keep],
+        )

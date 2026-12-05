@@ -1,7 +1,6 @@
 import cv2
 import numpy as np
-import matplotlib.pyplot as plt
-from typing import Dict, Optional, Union, List, Tuple
+from typing import Dict, Optional, List
 from scipy.signal import savgol_filter
 
 rng = np.random.default_rng(42)
@@ -32,7 +31,7 @@ def draw_masks(image: np.ndarray,
     for label_id, label_masks in masks.items():
         if label_masks is None:
             continue
-        color = COLORS[label_id]
+        color = COLORS[label_id % len(COLORS)]
         mask_image = draw_mask(mask_image, label_masks, (color[0], color[1], color[2]), alpha, draw_border)
 
     return mask_image
@@ -228,3 +227,36 @@ def draw_kpts(image: np.ndarray,
         cv2.circle(kpt_image, (x, y), radius, kpt_color, thickness=-1)
     return kpt_image
     
+
+
+def decode_instance_masks(
+    boxes: np.ndarray,
+    coefficients: np.ndarray,
+    prototypes: np.ndarray,
+    *,
+    input_size: tuple[int, int],
+    image_shape: tuple[int, ...],
+    ratio: float,
+) -> np.ndarray:
+    """Decode YOLO mask prototypes into source-image masks cropped to each box."""
+    height, width = image_shape[:2]
+    mask_count, mask_height, mask_width = prototypes.shape
+    logits = coefficients @ prototypes.reshape(mask_count, -1)
+    mask_scores = sigmoid(logits).reshape(-1, mask_height, mask_width)
+    mask_scale = np.array([mask_width / input_size[0], mask_height / input_size[1]]) * ratio
+    masks = np.zeros((len(boxes), height, width), dtype=bool)
+
+    def bounds(box, max_x, max_y):
+        rounded = np.concatenate((np.floor(box[:2]), np.ceil(box[2:])))
+        return np.clip(rounded, 0, [max_x, max_y, max_x, max_y]).astype(int)
+
+    for index, box in enumerate(boxes):
+        x1, y1, x2, y2 = bounds(box, width, height)
+        mx1, my1, mx2, my2 = bounds(box * np.tile(mask_scale, 2), mask_width, mask_height)
+        if x2 <= x1 or y2 <= y1 or mx2 <= mx1 or my2 <= my1:
+            continue
+        crop = mask_scores[index, my1:my2, mx1:mx2]
+        masks[index, y1:y2, x1:x2] = (
+            cv2.resize(crop, (x2 - x1, y2 - y1), interpolation=cv2.INTER_CUBIC) > 0.5
+        )
+    return masks

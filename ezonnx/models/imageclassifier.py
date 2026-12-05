@@ -1,11 +1,12 @@
-from typing import Any,Tuple,Dict,List,Union,Optional
+from typing import Tuple, Optional
 import numpy as np
 from ezonnx.core.inferencer import Inferencer
 from ezonnx.data_classes.classification import ClassificationResult
 from ezonnx.ops.preprocess import standard_preprocess, image_from_path
 
+
 class ImageClassifier(Inferencer):
-    """ONNX inferencer for the image classification models. 
+    """ONNX inferencer for the image classification models.
     The model input must be (N,3,H,W) and output must be (N,num_classes).
     ConvNeXT, EfficientNetV2, MobileNetV4, CoAtNet, ViT etc.
 
@@ -16,7 +17,7 @@ class ImageClassifier(Inferencer):
         center_crop (bool, optional): Whether to apply center cropping to the input image. Defaults to True.
         std (List[float], optional): Standard deviation for each channel. Defaults to [0.485, 0.456, 0.406].
         mean (List[float], optional): Mean for each channel. Defaults to [0.229, 0.224, 0.225].
-    
+
     Examples:
         Usage example:
         ::
@@ -31,85 +32,81 @@ class ImageClassifier(Inferencer):
             print(result.original_img)  # (H,W,3) original image
     """
 
-    def __init__(self,
-                 onnx_path:str,
-                 size:Optional[int]=None,
-                 standardize:bool=True,
-                 center_crop:bool=True,
-                 std:Tuple[float,float,float]=(0.485, 0.456, 0.406),
-                 mean:Tuple[float,float,float]=(0.229, 0.224, 0.225)) -> None:
+    def __init__(
+        self,
+        *,
+        onnx_path: str,
+        size: Optional[int] = None,
+        standardize: bool = True,
+        center_crop: bool = True,
+        std: Tuple[float, float, float] = (0.485, 0.456, 0.406),
+        mean: Tuple[float, float, float] = (0.229, 0.224, 0.225),
+        cuda: bool = True,
+    ) -> None:
         self.standardize = standardize
         self.center_crop = center_crop
         self.std = std
         self.mean = mean
 
-        self.sess = self._compile_from_path(onnx_path)
+        self.sess = self._compile_from_path(onnx_path, cuda=cuda)
 
-        if size is not None:
-            self.input_size = (size,size)
+        model_input = self.sess.get_inputs()[0]
+        if size is None:
+            height, width = model_input.shape[2:]
+            if not isinstance(height, int) or not isinstance(width, int):
+                raise ValueError("Specify size for an ONNX model with dynamic input dimensions.")
+            self.input_size = (width, height)
         else:
-            self.input_size = self.sess.get_inputs()[0].shape[2:]
-            if isinstance(self.input_size[0], str):
-                raise ValueError("Input size is dynamic. Please specify 'size' argument to resize")
-        self.input_name = self.sess.get_inputs()[0].name
-        
+            self.input_size = (size, size)
+        self.input_name = model_input.name
 
-    def __call__(self,image:Union[str, np.ndarray])-> ClassificationResult:
+    def __call__(self, input: str | np.ndarray) -> ClassificationResult:
         """Run inference on the input image.
 
         Args:
             image (Union[str, np.ndarray]): Input image path or image array.
-        
+
         Returns:
             ClassificationResult: Inference result containing class index, score, logits, and original image.
         """
-        image = image_from_path(image)
+        image = image_from_path(input)
         input_tensor = self._preprocess(image)
         outputs = self.sess.run(None, {self.input_name: input_tensor})
-        class_id, score,logits = self._postprocess(outputs)
+        return self._postprocess(outputs, original_img=image)
 
-        return ClassificationResult(
-            original_img = image,
-            class_id = class_id,
-            score = score,
-            logits = logits
-        )
-
-    def _preprocess(self,image:np.ndarray)-> np.ndarray:
+    def _preprocess(self, input: str | np.ndarray) -> np.ndarray:
         """Preprocess the input image for model inference.
 
         Args:
             image (np.ndarray): Input image array.
-        
+
         Returns:
             np.ndarray: Preprocessed image tensor ready for model input.
         """
+        image = image_from_path(input)
         if self.center_crop:
             h, w = image.shape[:2]
             crop_size = min(h, w)
             top = (h - crop_size) // 2
             left = (w - crop_size) // 2
-            image = image[top:top+crop_size, left:left+crop_size]
-        input_tensor = standard_preprocess(image,
-                                           self.input_size,
-                                           standardize=self.standardize,
-                                           mean=self.mean,
-                                           std=self.std)
+            image = image[top : top + crop_size, left : left + crop_size]
+        input_tensor = standard_preprocess(
+            image, self.input_size, standardize=self.standardize, mean=self.mean, std=self.std
+        )
         return input_tensor
-    
-    def _postprocess(self,outputs:List[np.ndarray])-> Tuple[int,float,np.ndarray]:
-        """Postprocess the model outputs to extract class index, score, and logits.
 
-        Args:
-            outputs (List[np.ndarray]): Raw model outputs.
-        
-        Returns:
-            Tuple[int,float,np.ndarray]: Predicted class index, score, and logits.
-        """
-        logits = outputs[0][0]
+    def _postprocess(
+        self,
+        output: list[np.ndarray],
+        *,
+        original_img: np.ndarray,
+    ) -> ClassificationResult:
+        logits = output[0][0]
         class_id = int(np.argmax(logits))
         # apply softmax
         exp_logits = np.exp(logits - np.max(logits))
         probs = exp_logits / np.sum(exp_logits)
         score = float(probs[class_id])
-        return class_id, score, logits
+        return ClassificationResult(
+            original_img=original_img, class_id=class_id, score=score, logits=logits
+        )

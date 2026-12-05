@@ -1,8 +1,9 @@
 import cv2
 import numpy as np
-from .result import Result
+from .result import ImageResult
 
-class OpticalFlowResult(Result):
+
+class OpticalFlowResult(ImageResult):
     """Data class for optical flow results.
 
     Args:
@@ -12,7 +13,8 @@ class OpticalFlowResult(Result):
         angle (np.ndarray): Angle of the optical flow in shape (H, W). dtype=float32
         visualized_img (np.ndarray): Processed image with optical flow drawn.(H, W, 3). BGR
     """
-    previous_img: np.ndarray
+
+    target_img: np.ndarray
     flow: np.ndarray
 
     @property
@@ -23,7 +25,7 @@ class OpticalFlowResult(Result):
             np.ndarray: Magnitude of the optical flow in shape (H, W). dtype=float32
         """
         return np.sqrt(np.sum(np.square(self.flow), axis=2))
-    
+
     @property
     def angle(self) -> np.ndarray:
         """Get the angle map of the optical flow.
@@ -40,7 +42,8 @@ class OpticalFlowResult(Result):
             np.ndarray: RGB representation of the optical flow in shape (H, W, 3). BGR
         """
         return _draw_flow(self.flow, self.original_img)
-    
+
+
 def _draw_flow(flow, image, boxes=None):
     flow_img = _flow_to_image(flow, 35)
     flow_img = cv2.cvtColor(flow_img, cv2.COLOR_RGB2BGR)
@@ -57,6 +60,7 @@ def _draw_flow(flow, image, boxes=None):
 
     return combined
 
+
 def _flow_to_image(flow, maxrad=None):
     """
     Convert flow into middlebury color code image
@@ -66,16 +70,16 @@ def _flow_to_image(flow, maxrad=None):
     u = flow[:, :, 0]
     v = flow[:, :, 1]
 
-    rad = np.sqrt(u ** 2 + v ** 2)
+    rad = np.sqrt(u**2 + v**2)
     if maxrad is None:
         maxrad = max(-1, np.max(rad))
 
     eps = np.finfo(float).eps
-    u = np.clip(u, -maxrad+5, maxrad-5)
-    v = np.clip(v, -maxrad+5, maxrad-5)
+    u = np.clip(u, -maxrad + 5, maxrad - 5)
+    v = np.clip(v, -maxrad + 5, maxrad - 5)
 
-    u = u/(maxrad + eps)
-    v = v/(maxrad + eps)
+    u = u / (maxrad + eps)
+    v = v / (maxrad + eps)
 
     img = _compute_color(u, v)
 
@@ -102,36 +106,38 @@ def _make_color_wheel():
 
     # RY
     colorwheel[0:RY, 0] = 255
-    colorwheel[0:RY, 1] = np.transpose(np.floor(255*np.arange(0, RY) / RY))
+    colorwheel[0:RY, 1] = np.transpose(np.floor(255 * np.arange(0, RY) / RY))
     col += RY
 
     # YG
-    colorwheel[col:col+YG, 0] = 255 - np.transpose(np.floor(255*np.arange(0, YG) / YG))
-    colorwheel[col:col+YG, 1] = 255
+    colorwheel[col : col + YG, 0] = 255 - np.transpose(np.floor(255 * np.arange(0, YG) / YG))
+    colorwheel[col : col + YG, 1] = 255
     col += YG
 
     # GC
-    colorwheel[col:col+GC, 1] = 255
-    colorwheel[col:col+GC, 2] = np.transpose(np.floor(255*np.arange(0, GC) / GC))
+    colorwheel[col : col + GC, 1] = 255
+    colorwheel[col : col + GC, 2] = np.transpose(np.floor(255 * np.arange(0, GC) / GC))
     col += GC
 
     # CB
-    colorwheel[col:col+CB, 1] = 255 - np.transpose(np.floor(255*np.arange(0, CB) / CB))
-    colorwheel[col:col+CB, 2] = 255
+    colorwheel[col : col + CB, 1] = 255 - np.transpose(np.floor(255 * np.arange(0, CB) / CB))
+    colorwheel[col : col + CB, 2] = 255
     col += CB
 
     # BM
-    colorwheel[col:col+BM, 2] = 255
-    colorwheel[col:col+BM, 0] = np.transpose(np.floor(255*np.arange(0, BM) / BM))
-    col += + BM
+    colorwheel[col : col + BM, 2] = 255
+    colorwheel[col : col + BM, 0] = np.transpose(np.floor(255 * np.arange(0, BM) / BM))
+    col += +BM
 
     # MR
-    colorwheel[col:col+MR, 2] = 255 - np.transpose(np.floor(255 * np.arange(0, MR) / MR))
-    colorwheel[col:col+MR, 0] = 255
+    colorwheel[col : col + MR, 2] = 255 - np.transpose(np.floor(255 * np.arange(0, MR) / MR))
+    colorwheel[col : col + MR, 0] = 255
 
     return colorwheel
 
+
 colorwheel = _make_color_wheel()
+
 
 def _compute_color(u, v):
     """
@@ -148,29 +154,29 @@ def _compute_color(u, v):
 
     ncols = np.size(colorwheel, 0)
 
-    rad = np.sqrt(u**2+v**2)
+    rad = np.sqrt(u**2 + v**2)
 
     a = np.arctan2(-v, -u) / np.pi
 
-    fk = (a+1) / 2 * (ncols - 1) + 1
+    fk = (a + 1) / 2 * (ncols - 1) + 1
 
     k0 = np.floor(fk).astype(int)
 
     k1 = k0 + 1
-    k1[k1 == ncols+1] = 1
+    k1[k1 == ncols + 1] = 1
     f = fk - k0
 
-    for i in range(0, np.size(colorwheel,1)):
+    for i in range(0, np.size(colorwheel, 1)):
         tmp = colorwheel[:, i]
-        col0 = tmp[k0-1] / 255
-        col1 = tmp[k1-1] / 255
-        col = (1-f) * col0 + f * col1
+        col0 = tmp[k0 - 1] / 255
+        col1 = tmp[k1 - 1] / 255
+        col = (1 - f) * col0 + f * col1
 
         idx = rad <= 1
-        col[idx] = 1-rad[idx]*(1-col[idx])
+        col[idx] = 1 - rad[idx] * (1 - col[idx])
         notidx = np.logical_not(idx)
 
         col[notidx] *= 0.75
-        img[:, :, i] = np.uint8(np.floor(255 * col*(1-nanIdx)))
+        img[:, :, i] = np.uint8(np.floor(255 * col * (1 - nanIdx)))
 
     return img

@@ -1,82 +1,54 @@
-from typing import Any,Tuple,Dict,List,Union,Optional
-
 import cv2
 import numpy as np
-from ezonnx.core.inferencer import Inferencer
-from .rtmdet import RTMDet
+
+from ..core.inferencer import Inferencer
 from ..data_classes.image_processing import ImageProcessingResult
-from ..ops.preprocess import standard_preprocess, image_from_path
+from ..ops.preprocess import image_from_path, standard_preprocess
+
 
 class RealESRGAN(Inferencer):
-    """Real-ESRGAN ONNX model for image super-resolution.
+    """Real-ESRGAN image super-resolution."""
 
-    Args:
-        identifier (str): Model identifier, e.g., "x4plus"".
-        size (int): Input image size for the model. only 128 is supported now.
-    """
-
-    def __init__(self,
-                 identifier="x4plus",
-                 onnx_path:Optional[str]=None,
-                 size=128,
-                 ):
-        
-        quantize=None
-        # Initialize model
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        onnx_path: str | None = None,
+        size: int | None = None,
+        cuda: bool = True,
+    ) -> None:
         if onnx_path is None:
-            self._check_backbone(identifier,["x4plus"])
-            repo_id = f"bukuroo/RealESRGAN-ONNX"
-            filename = f"realesrgan_{identifier}-{size}.onnx"
-            self.sess = self._download_and_compile(repo_id, filename,quantize)
+            identifier = "x4plus-128" if identifier is None else identifier
+            self._check_identifier(identifier, ("x4plus-128",))
+            if size is not None:
+                raise ValueError("Select the published input size through identifier (x4plus-128).")
+            self.sess = self._download_and_compile(
+                "bukuroo/RealESRGAN-ONNX", f"realesrgan_{identifier}.onnx", cuda=cuda
+            )
         else:
-            self.sess = self._compile_from_path(onnx_path)
-        self.input_name = self.sess.get_inputs()[0].name
-        self.size = size
-    
-    def __call__(self,image:Union[str, np.ndarray])-> np.ndarray:
-        """Run inference on the input image.
+            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
 
-        Args:
-            image (Union[str, np.ndarray]): Input image path or image array.
-        
-        Returns:
-            np.ndarray: Super-resolved image array.
-        """
-        image = image_from_path(image)
-        input_tensor = self._preprocess(image)
-        output=self.sess.run(None,
-                            {self.input_name:input_tensor})
-        output_img = self._postprocess(output)
+        model_input = self.sess.get_inputs()[0]
+        self.input_name = model_input.name
+        height, width = model_input.shape[-2:]
+        if size is not None:
+            height = width = size
+        if not isinstance(height, int) or not isinstance(width, int):
+            raise ValueError("Specify size for an ONNX model with dynamic input dimensions.")
+        self.input_size = (width, height)
+
+    def __call__(self, input: str | np.ndarray) -> ImageProcessingResult:
+        image = image_from_path(input)
+        output = self.sess.run(None, {self.input_name: self._preprocess(image)})
+        return self._postprocess(output, original_img=image)
+
+    def _preprocess(self, input: str | np.ndarray) -> np.ndarray:
+        return standard_preprocess(image_from_path(input), self.input_size, standardize=False)
+
+    def _postprocess(
+        self, output: list[np.ndarray], *, original_img: np.ndarray
+    ) -> ImageProcessingResult:
+        rgb = np.clip(output[0][0].transpose(1, 2, 0) * 255, 0, 255).astype(np.uint8)
         return ImageProcessingResult(
-            original_img=image,
-            processed_img=output_img
+            original_img=original_img, processed_img=cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         )
-    
-    def _preprocess(self,image:np.ndarray)-> np.ndarray:
-        """Preprocess the input image for the model.
-
-        Args:
-            image (np.ndarray): Input image array.
-        
-        Returns:
-            np.ndarray: Preprocessed image tensor.
-        """
-        input_tensor = standard_preprocess(image,standardize=False,
-                            size=(self.size,self.size))
-        return input_tensor
-
-    def _postprocess(self,output:List[np.ndarray])-> np.ndarray:
-        """Postprocess the model output to obtain the super-resolved image.
-
-        Args:
-            output (List[np.ndarray]): Raw output from the model.
-        
-        Returns:
-            np.ndarray: Super-resolved image array. (H, W, 3) in RGB format.
-        """
-        hr_image = output[0]
-        hr_image = np.squeeze(hr_image)
-        hr_image = np.clip((hr_image * 255), 0, 255).astype(np.uint8)
-        hr_image = hr_image.transpose(1, 2, 0)
-        hr_image = cv2.cvtColor(hr_image, cv2.COLOR_RGB2BGR)
-        return hr_image

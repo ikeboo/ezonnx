@@ -5,7 +5,7 @@ from IPython.display import clear_output
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ..data_classes.registered_point_cloud import RegisteredPointCloud
+from ..data_classes.registered_point_cloud import PointCloudRegistrationResult
 
 
 def visualize_images(titles:Union[List[str],str], 
@@ -95,10 +95,11 @@ def visualize_point_clouds(
             raise ValueError("Each plot in point_clouds must contain at least one valid point cloud.")
 
         transforms = [np.eye(4, dtype=np.float32) for _ in loaded_clouds]
-        rendered = RegisteredPointCloud(
-            data=loaded_clouds,
-            translations=transforms,
-        )._visualize()
+        rendered = PointCloudRegistrationResult(
+            original_point_clouds=loaded_clouds,
+            point_clouds=loaded_clouds,
+            transforms=np.stack(transforms),
+        ).visualized_img
         rendered_images.append(rendered)
 
     visualize_images(titles, rendered_images)

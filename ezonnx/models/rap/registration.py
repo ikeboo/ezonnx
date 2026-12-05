@@ -20,8 +20,7 @@ RAP の処理概要:
        ボクセルダウンサンプリング・外れ値除去・FPS を行います。
        その後、内部アンカー(最大パート)基準で正規化しつつ、
        最終出力は先頭点群を基準座標系として返します。
-    2. 必要に応じて SpinNet ONNX で局所特徴を抽出します。
-       SpinNet が使えない場合はゼロ特徴でフォールバックします。
+    2. SpinNet ONNX で局所特徴を抽出します。use_spinnet=False の場合はゼロ特徴を使います。
     3. RAP の Flow ONNX モデルに対して Euler 積分で反復推論し、
        正規化空間で各点が登録後にあるべき位置を推定します。
     4. ダウンサンプル点の推定結果から Procrustes で剛体変換を
@@ -33,7 +32,6 @@ from __future__ import annotations
 
 import os
 import argparse
-import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -41,7 +39,8 @@ import numpy as np
 import onnxruntime as ort
 
 from ...core.downloader import get_weights
-from ...data_classes.registered_point_cloud import RegisteredPointCloud
+from ...core.inferencer import Inferencer
+from ...data_classes.registered_point_cloud import PointCloudRegistrationResult
 from .minispinnet import MiniSpinNet
 
 try:
@@ -208,7 +207,7 @@ def _calculate_voxel_coverage(points: np.ndarray, voxel_size: float) -> int:
 # RAP class
 # =============================================================================
 
-class RAP:
+class RAP(Inferencer):
     """ONNX-based point cloud registration using the RAP flow model.
 
     This implementation mirrors the Torch demo/test pipeline closely:
@@ -219,8 +218,11 @@ class RAP:
 
     def __init__(
         self,
-        flow_model_path: Optional[str] = None,
-        spinnet_path: Optional[str] = None,
+        identifier: str | None = None,
+        *,
+        flow_onnx_path: str | None = None,
+        spinnet_onnx_path: str | None = None,
+        use_spinnet: bool = True,
         num_points: int = 500,
         num_steps: int = 10,
         des_r: Optional[float] = None,
@@ -234,7 +236,13 @@ class RAP:
         outlier_std_ratio: float = 2.5,
         rigidity_forcing: bool = True,
         seed: int = 42,
-    ):
+        cuda: bool = True,
+    ) -> None:
+        if flow_onnx_path is None or (use_spinnet and spinnet_onnx_path is None):
+            identifier = "default" if identifier is None else identifier
+            self._check_identifier(identifier, ("default",))
+        if num_steps <= 0:
+            raise ValueError("num_steps must be positive.")
         self._seed = seed
         self._num_points = num_points
         self._num_steps = num_steps
@@ -248,112 +256,32 @@ class RAP:
         self._outlier_nb_neighbors = outlier_nb_neighbors
         self._outlier_std_ratio = outlier_std_ratio
         self._rigidity_forcing = rigidity_forcing
-        self._rng = np.random.default_rng(seed)
-        self.last_registered: List[np.ndarray] = []
-        self.last_transforms: List[np.ndarray] = []
 
         sess_opts = ort.SessionOptions()
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-
-        flow_model_path = self._resolve_model_asset(
-            model_path=flow_model_path,
-            hf_filename=HF_FLOW_FILENAME,
-            label="flow",
-            local_fallbacks=[
-                f"./weights/{HF_FLOW_FILENAME}",
-                "./weights/rap_flow_model.onnx",
-                "./weights/rap_model_12.onnx",
-            ],
-            legacy_hf_aliases=["rap_flow_model.onnx", "rap_model_12.onnx"],
-        )
+        providers = self._get_providers(cuda)
+        if flow_onnx_path is None:
+            flow_onnx_path = get_weights(HF_REPO_ID, HF_FLOW_FILENAME)
         self._flow_sess = ort.InferenceSession(
-            flow_model_path,
-            sess_options=sess_opts,
-            providers=["CPUExecutionProvider"],
+            str(flow_onnx_path), sess_options=sess_opts, providers=providers
         )
 
-        self._spinnet: Optional[MiniSpinNet] = None
-        try:
-            spinnet_path = self._resolve_model_asset(
-                model_path=spinnet_path,
-                hf_filename=HF_SPINNET_FILENAME,
-                label="SpinNet",
-                local_fallbacks=[f"./weights/{HF_SPINNET_FILENAME}", "./weights/mini_spinnet.onnx"],
-                legacy_hf_aliases=["mini_spinnet.onnx"],
+        self._spinnet: MiniSpinNet | None = None
+        if use_spinnet:
+            if spinnet_onnx_path is None:
+                spinnet_onnx_path = get_weights(HF_REPO_ID, HF_SPINNET_FILENAME)
+            self._spinnet = MiniSpinNet(
+                onnx_path=spinnet_onnx_path,
+                patch_sample=512,
+                sess_options=sess_opts,
+                providers=providers,
             )
-        except FileNotFoundError:
-            spinnet_path = None
 
-        if spinnet_path is not None:
-            try:
-                self._spinnet = MiniSpinNet(
-                    onnx_path=spinnet_path,
-                    patch_sample=512,
-                    sess_options=sess_opts,
-                    providers=["CPUExecutionProvider"],
-                )
-            except Exception as exc:
-                warnings.warn(
-                    f"SpinNet ONNX could not be loaded ({exc}); "
-                    "falling back to zero features."
-                )
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
-    def __call__(
-        self,
-        inputs: Sequence[Union[str, np.ndarray]],
-    ) -> RegisteredPointCloud:
-        """Register a list of point clouds.
-
-        Args:
-            inputs: Point cloud paths or arrays. The first cloud is the reference frame.
-
-        Returns:
-            RegisteredPointCloud: Registered point clouds and per-cloud 4x4 transforms.
-        """
-        point_clouds, _input_paths = self._load_inputs(inputs)
-        if len(point_clouds) < 2:
-            raise ValueError("At least two point clouds are required.")
-
-        prep = self._preprocess(point_clouds)
-        pred_norm = self._run_flow_model(prep)
-        registered, transforms = self._postprocess(prep, pred_norm)
-        self.last_registered = registered
-        self.last_transforms = transforms
-        return RegisteredPointCloud(
-            original_data=[pts.copy() for pts in point_clouds],
-            data=registered,
-            translations=transforms,
-        )
-
-    def _resolve_model_asset(
-        self,
-        model_path: Optional[str],
-        hf_filename: str,
-        label: str,
-        local_fallbacks: List[str],
-        legacy_hf_aliases: Optional[List[str]] = None,
-    ) -> str:
-        legacy_hf_aliases = legacy_hf_aliases or []
-
-        if model_path is not None:
-            if os.path.exists(model_path):
-                return model_path
-
-            model_name = Path(model_path).name
-            if model_name in {hf_filename, *legacy_hf_aliases}:
-                return get_weights(HF_REPO_ID, hf_filename)
-
-            raise FileNotFoundError(f"{label} model not found: {model_path}")
-
-        for candidate in local_fallbacks:
-            if os.path.exists(candidate):
-                return candidate
-
-        return get_weights(HF_REPO_ID, hf_filename)
+    def __call__(self, input: Sequence[str | np.ndarray]) -> PointCloudRegistrationResult:
+        """Register point clouds into the first cloud's coordinate frame."""
+        prepared = self._preprocess(input)
+        output = self._run_flow_model(prepared)
+        return self._postprocess(output, prepared=prepared)
 
     def _compute_auto_voxel_size(self, point_clouds: List[np.ndarray]) -> float:
         extents = []
@@ -426,13 +354,15 @@ class RAP:
         self,
         parts: List[np.ndarray],
         ks: List[int],
+        *,
+        rng: np.random.Generator,
     ) -> List[np.ndarray]:
         indices_out: List[np.ndarray] = []
         for part, k in zip(parts, ks):
             if len(part) == 0 or k <= 0:
                 indices_out.append(np.zeros(0, dtype=np.int64))
                 continue
-            first_idx = int(self._rng.integers(len(part))) if len(part) > 1 else 0
+            first_idx = int(rng.integers(len(part))) if len(part) > 1 else 0
             indices_out.append(_fps(part, k, first_idx=first_idx))
         return indices_out
 
@@ -504,7 +434,11 @@ class RAP:
             "voxel_ratio": float(voxel_ratio),
         }
 
-    def _preprocess(self, point_clouds: List[np.ndarray]) -> dict:
+    def _preprocess(self, input: Sequence[str | np.ndarray]) -> dict:
+        point_clouds, _ = self._load_inputs(input)
+        if len(point_clouds) < 2:
+            raise ValueError("At least two point clouds are required.")
+        rng = np.random.default_rng(self._seed)
         params = self._compute_effective_preprocess_params(point_clouds)
         voxel_size = params["voxel_size"]
         allocated_voxel_size = params["allocated_voxel_size"]
@@ -522,7 +456,7 @@ class RAP:
             fps_pts = self._remove_statistical_outliers(voxel_pts)
             pre_fps_cap = 20 * self._max_points_per_part
             if len(fps_pts) > pre_fps_cap:
-                sub_idx = self._rng.choice(len(fps_pts), pre_fps_cap, replace=False)
+                sub_idx = rng.choice(len(fps_pts), pre_fps_cap, replace=False)
                 fps_pts = fps_pts[sub_idx]
             fps_source_parts.append(fps_pts.astype(np.float32, copy=True))
 
@@ -538,7 +472,7 @@ class RAP:
 
             target_per_part.append(int(target_points))
 
-        fps_indices = self._batched_fps_indices(fps_source_parts, target_per_part)
+        fps_indices = self._batched_fps_indices(fps_source_parts, target_per_part, rng=rng)
         sampled_parts: List[np.ndarray] = []
         for idx, (fps_pts, fps_idx) in enumerate(zip(fps_source_parts, fps_indices)):
             sampled = fps_pts[fps_idx].astype(np.float32, copy=True)
@@ -604,6 +538,7 @@ class RAP:
             "sampled_parts": sampled_parts,
             "target_per_part": target_per_part,
             "effective_params": params,
+            "rng": rng,
         }
 
     def _extract_features(
@@ -623,10 +558,7 @@ class RAP:
             s, e = offsets[i], offsets[i + 1]
             if len(kpts) == 0:
                 continue
-            try:
-                feat_out[s:e] = self._spinnet(pts_ref, kpts, des_r)
-            except Exception:
-                pass
+            feat_out[s:e] = self._spinnet(pts_ref, keypoints=kpts, des_r=des_r).descriptors
         return feat_out
 
     def _rigidify_prediction(
@@ -655,7 +587,7 @@ class RAP:
         segment_ids = prep["segment_ids"]
         counts = prep["counts"]
 
-        x_1 = self._rng.standard_normal(cond.shape).astype(np.float32)
+        x_1 = prep["rng"].standard_normal(cond.shape).astype(np.float32)
         x_t = x_1.copy()
         last_x_0_hat = x_t.copy()
         dt = 1.0 / self._num_steps
@@ -687,8 +619,9 @@ class RAP:
         return last_x_0_hat.astype(np.float32)
 
     def _postprocess(
-        self, prep: dict, pred_norm: np.ndarray
-    ) -> Tuple[List[np.ndarray], List[np.ndarray]]:
+        self, output: np.ndarray, *, prepared: dict
+    ) -> PointCloudRegistrationResult:
+        prep = prepared
         offsets = prep["offsets"]
         primary_idx = prep["primary_idx"]
         primary_trans = prep["primary_trans"]
@@ -702,7 +635,7 @@ class RAP:
         for i, _pts_orig in enumerate(parts_orig):
             s, e = offsets[i], offsets[i + 1]
             cond_i = cond[s:e].astype(np.float64)
-            pred_i = pred_norm[s:e].astype(np.float64)
+            pred_i = output[s:e].astype(np.float64)
             rot_i, trans_i = _solve_procrustes(cond_i, pred_i)
 
             if i == primary_idx:
@@ -734,7 +667,11 @@ class RAP:
             registered.append(reg.astype(np.float32))
             transforms.append(relative.astype(np.float64, copy=False))
 
-        return registered, transforms
+        return PointCloudRegistrationResult(
+            original_point_clouds=parts_orig,
+            point_clouds=registered,
+            transforms=np.stack(transforms),
+        )
 
     def _save(
         self,
@@ -818,29 +755,25 @@ class RAP:
         self, inputs: Sequence[Union[str, np.ndarray]]
     ) -> Tuple[List[np.ndarray], List[str]]:
         """Return (list-of-arrays, list-of-paths)."""
-        try:
-            import open3d as o3d
-        except ImportError:
-            raise ImportError("open3d is required for loading PLY files. "
-                              "Install it with: pip install open3d")
-
-        arrays: List[np.ndarray] = []
-        paths: List[str] = []
-
+        arrays: list[np.ndarray] = []
+        paths: list[str] = []
         for item in inputs:
             if isinstance(item, np.ndarray):
-                arrays.append(item.astype(np.float32))
-                paths.append("")
-            elif isinstance(item, str):
-                pcd = o3d.io.read_point_cloud(item)
-                pts = np.asarray(pcd.points, dtype=np.float32)
-                if pts.shape[0] == 0:
-                    raise ValueError(f"Empty point cloud: {item}")
-                arrays.append(pts)
-                paths.append(item)
-            else:
-                raise TypeError(f"Unsupported input type: {type(item)}")
+                points = item.astype(np.float32, copy=False)
+                path = ""
+            elif isinstance(item, (str, os.PathLike)):
+                import open3d as o3d
 
+                path = str(item)
+                points = np.asarray(o3d.io.read_point_cloud(path).points, dtype=np.float32)
+            else:
+                raise TypeError(f"Expected a point cloud array or path, received {type(item)}.")
+            if points.ndim != 2 or points.shape[1] != 3 or not len(points):
+                raise ValueError("Each point cloud must have shape (N, 3) with at least one point.")
+            if not np.isfinite(points).all():
+                raise ValueError("Point cloud coordinates must be finite.")
+            arrays.append(points)
+            paths.append(path)
         return arrays, paths
 
 
@@ -961,8 +894,8 @@ def main() -> None:
 
     # Build model
     model = RAP(
-        flow_model_path=args.flow_model,
-        spinnet_path=args.spinnet,
+        flow_onnx_path=args.flow_model,
+        spinnet_onnx_path=args.spinnet,
         num_points=args.num_points,
         num_steps=args.num_steps,
         des_r=args.des_r,
@@ -982,9 +915,9 @@ def main() -> None:
     result = model(ply_files)
 
     # Save results
-    model._save(result.data, ply_files, output_dir=args.output)
+    model._save(result.point_clouds, ply_files, output_dir=args.output)
     model._save_transforms(
-        result.translations,
+        result.transforms,
         ply_files,
         output_dir=args.output,
     )

@@ -1,124 +1,30 @@
-from typing import List,Dict,Optional,Union,Tuple
-
 import numpy as np
-from ...core.inferencer import Inferencer
+
 from ...data_classes.object_detection import OBBResult
-from ...ops.preprocess import (resize_with_aspect_ratio,
-                                image_from_path,
-                               standard_preprocess)
+from .det import _YOLOWithNMS
 
-class YOLOOBB(Inferencer):
-    """YOLOOBB model for object detection with ONNX.  
-    Please export weights using ultralytics YOLOOBB.
 
-    Args:
-        onnx_path (str): Path to a local ONNX model file.
-        conf_thresh (float): Confidence threshold for filtering detections. Default is 0.3.
-        iou_thresh (float): IoU threshold for Non-Maximum Suppression (NMS). Default is 0.45.
-    
-    Examples:
-        Usage
-        ::
-            from ezonnx import YOLO, visualize_images
-            det = YOLO("/path/to/yolo.onnx") # Please use local weight
-            ret = det("images/surf.jpg")
-            visualize_images("Detection Result",ret.visualized_img)
+class YOLOOBB(_YOLOWithNMS[OBBResult]):
+    """Detect oriented bounding boxes with a local YOLO ONNX export."""
 
-        Example of exporting ONNX model from Ultralytics YOLOOBB
-        ::
-            from ultralytics import YOLO
-            # Load the YOLO11 obb model
-            model = YOLO("yolo11n-obb.pt")
-            # Export the model to ONNX format
-            model.export(format="onnx")  # creates 'yolo11n-obb.onnx'
-    """
+    def _postprocess(
+        self, output: list[np.ndarray], *, original_img: np.ndarray, ratio: float
+    ) -> OBBResult:
+        predictions = output[0][0].T
+        probabilities = predictions[:, 4:-1]
+        scores = probabilities.max(axis=1)
+        labels = probabilities.argmax(axis=1)
+        keep = scores >= self.conf_thresh
+        boxes = predictions[keep, :4]
+        angles = predictions[keep, -1]
+        scores, labels = scores[keep], labels[keep]
+        selected = nms_with_angles(boxes, scores, angles, self.iou_thresh)
+        corners = get_obb_corners_xyxyxyxy(boxes[selected] / ratio, angles[selected])
+        return OBBResult(
+            original_img=original_img, boxes=corners, scores=scores[selected],
+            labels=labels[selected], angles=angles[selected],
+        )
 
-    def __init__(self,
-                 onnx_path: str,
-                 conf_thresh=0.25,
-                 iou_thresh=0.45
-                 ) -> None:
-        if onnx_path is None:
-            raise ValueError("Please provide the onnx_path for YOLOSeg model.Remote repo not available yet.")
-            # self._check_backbone(identifier,[""])
-            # self._check_quantize(quantize,
-            #                     [None])
-            # # Initialize model
-            # repo_id = f""
-            # filename = f""
-            # self.sess = self._download_and_compile(repo_id, filename, quantize)
-        else:
-            self.sess = self._compile_from_path(onnx_path)
-        self.input_name = self.sess.get_inputs()[0].name
-        self.size = self.sess.get_inputs()[0].shape[3] # width
-        self.conf_thresh = conf_thresh
-        self.iou_thresh = iou_thresh
-
-    def __call__(self,
-                 img:Union[str, np.ndarray]
-                 )-> OBBResult:
-        '''Run inference on the input image.
-        
-        Args:
-            img: str or np.ndarray (H, W, C) BGR
-
-        Returns:
-            OBBResult: Inference result containing boxes, scores, classes, and visualized image
-        '''
-        img = image_from_path(img)
-        tensor, ratio = self._preprocess(img)
-        output = self.sess.run(None, {self.input_name: tensor})
-        boxes, scores, classes,angles = self._postprocess(output, ratio)
-
-        return OBBResult(original_img=img,
-                                     boxes=boxes,
-                                     scores=scores,
-                                     classes=classes,
-                                     angles=angles)
-    
-    def _preprocess(self, img: np.ndarray):
-        ''' 
-        img(np.ndarray) cv2image BGR HWC
-        '''
-        """Preprocess the input image for the model.
-
-        Args:
-            img (np.ndarray): Input image array.
-
-        Returns:
-            Tuple[np.ndarray,float]: Preprocessed image tensor in shape (1, 3, H, W) and resize ratio.
-        """
-        padded_img,r = resize_with_aspect_ratio(img,self.size)
-        tensor = standard_preprocess(padded_img,
-                                    size=None,
-                                    standardize=False)
-        return tensor, r
-    
-    def _postprocess(self, 
-                     output: List[np.ndarray], 
-                     ratio
-                     ) -> Tuple[np.ndarray]:
-        
-        n_cls = output[0].shape[1] - 5
-        output = output[0].squeeze(0).T
-        angles = output[:, 4+n_cls:].squeeze(1)# range [-π/4, 3π/4]
-        confs = np.max(output[:, 4:4+n_cls], axis=1)
-        labels = np.argmax(output[:, 4:4+n_cls], axis=1)
-        boxes = output[:, :4] # xc,yc,w,h
-        # filter by conf_thresh
-        boxes = boxes[confs > self.conf_thresh]
-        labels = labels[confs > self.conf_thresh]
-        angles = angles[confs > self.conf_thresh]
-        confs = confs[confs > self.conf_thresh]
-        # nms
-        ids = nms_with_angles(boxes, confs, angles, self.iou_thresh)
-        labels = labels[ids]
-        confs = confs[ids]
-        angles = angles[ids]
-        boxes = boxes[ids] / ratio # rescale to original size
-        # to xyxyxyxy
-        boxes = get_obb_corners_xyxyxyxy(boxes, angles)
-        return boxes, confs, labels, angles
 
 def get_obb_corners_xyxyxyxy(boxes_xywh: np.ndarray, angles: np.ndarray) -> np.ndarray:
     """Get corners of oriented bounding boxes in xyxyxyxy format.
@@ -335,6 +241,3 @@ def _calculate_obb_iou(box1_xywh: np.ndarray, angle1: float, box2_xywh: np.ndarr
         return 0.0
     
     return intersection_area / union_area
-
-
-

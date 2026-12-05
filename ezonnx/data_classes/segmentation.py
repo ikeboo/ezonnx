@@ -1,28 +1,37 @@
-from typing import List, Optional, Dict
 import numpy as np
-from .result import Result
+
 from ..ops.postprocess import draw_masks
+from .result import ImageResult, Result
 
-class SAMSegmentationResult(Result):
-    """Data class for segmentation results.
 
-    Attributes:
-        original_img (np.ndarray): Original input image in shape (H, W, 3). BGR
-        masks (Dict[int,np.ndarray]): Dictionary of binary masks with label ids as keys.
-        boxes (Optional[List[np.ndarray]]): List of bounding boxes for each segmented object in shape (4,). Default is None.
-        labels (Optional[List[int]]): List of label ids corresponding to each mask. Default is None.
-        visualized_img (np.ndarray): Processed image with the masks drawn.
-    """
-    masks: Dict[int,np.ndarray]
-    boxes: Optional[List[np.ndarray]] = None
-    scores: Optional[Dict[int,float]] = None
+class SAMEmbeddingResult(Result):
+    """Image embedding and high-resolution features used by the prompt decoder."""
+
+    original_img: np.ndarray
+    input_size: tuple[int, int]
+    embedding: np.ndarray
+    high_res_features: tuple[np.ndarray, np.ndarray]
+
+
+class PromptSegmentationResult(ImageResult):
+    """Prompted masks of shape (N, H, W), with one ID and score per mask."""
+
+    masks: np.ndarray
+    object_ids: np.ndarray
+    scores: np.ndarray
+
+    @classmethod
+    def empty(cls, original_img: np.ndarray) -> "PromptSegmentationResult":
+        return cls(
+            original_img=original_img,
+            masks=np.empty((0, *original_img.shape[:2]), dtype=bool),
+            object_ids=np.empty(0, dtype=np.int64),
+            scores=np.empty(0, dtype=np.float32),
+        )
 
     def _visualize(self) -> np.ndarray:
-        """Get the processed image with segmentation masks applied.
-
-        Returns:
-            np.ndarray: Processed image in shape (H, W, 3). BGR
-        """
-        return draw_masks(self.original_img,
-                        self.masks,
-                        draw_border=False)
+        return draw_masks(
+            self.original_img,
+            dict(zip(self.object_ids.tolist(), self.masks)),
+            draw_border=False,
+        )

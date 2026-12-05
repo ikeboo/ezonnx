@@ -5,8 +5,17 @@ from typing import List, Optional
 import numpy as np
 import onnxruntime as ort
 
+from ...core.inferencer import Inferencer
+from ...data_classes.result import Result
 
-class MiniSpinNet:
+
+class PointFeatureResult(Result):
+    """Descriptors for the requested points in a point cloud."""
+
+    descriptors: np.ndarray
+
+
+class MiniSpinNet(Inferencer):
     """ONNX wrapper for MiniSpinNet local descriptor extraction.
 
     MiniSpinNet computes one local descriptor for each query point in
@@ -15,6 +24,7 @@ class MiniSpinNet:
 
     def __init__(
         self,
+        *,
         onnx_path: str,
         patch_sample: int = 512,
         sess_options: Optional[ort.SessionOptions] = None,
@@ -22,7 +32,7 @@ class MiniSpinNet:
     ) -> None:
         self._patch_sample = patch_sample
         self._sess = ort.InferenceSession(
-            onnx_path,
+            str(onnx_path),
             sess_options=sess_options,
             providers=providers or ["CPUExecutionProvider"],
         )
@@ -36,14 +46,15 @@ class MiniSpinNet:
 
     def __call__(
         self,
-        points: np.ndarray,
+        input: np.ndarray,
+        *,
         keypoints: np.ndarray,
         des_r: Optional[float] = None,
-    ) -> np.ndarray:
+    ) -> PointFeatureResult:
         """Run MiniSpinNet inference and return per-keypoint descriptors.
 
         Args:
-            points: Reference/support point cloud with shape ``(N, 3)``.
+            input: Reference/support point cloud with shape ``(N, 3)``.
                 This is the point set MiniSpinNet uses to build local
                 neighborhoods around each query point. In ``RAP``, this is
                 the voxel-downsampled point cloud for one part.
@@ -57,16 +68,17 @@ class MiniSpinNet:
                 the model accepts it.
 
         Returns:
-            np.ndarray: Descriptor matrix with shape ``(K, C)``, where each
+            PointFeatureResult: Descriptor matrix with shape ``(K, C)``, where each
             row corresponds to one input keypoint.
         """
-        ort_inputs = self._preprocess(points, keypoints, des_r)
+        ort_inputs = self._preprocess(input, keypoints=keypoints, des_r=des_r)
         outputs = self._sess.run([self._output_name], ort_inputs)
         return self._postprocess(outputs)
 
     def _preprocess(
         self,
-        points: np.ndarray,
+        input: np.ndarray,
+        *,
         keypoints: np.ndarray,
         des_r: Optional[float] = None,
     ) -> dict[str, np.ndarray]:
@@ -76,7 +88,7 @@ class MiniSpinNet:
         points to be described. If ``points`` has fewer than ``patch_sample``
         points, it is tiled before being passed to ONNX.
         """
-        pts_input = np.asarray(points, dtype=np.float32)
+        pts_input = np.asarray(input, dtype=np.float32)
         kpts_input = np.asarray(keypoints, dtype=np.float32)
 
         if pts_input.ndim != 2 or pts_input.shape[1] != 3:
@@ -88,7 +100,7 @@ class MiniSpinNet:
 
         if len(pts_input) < self._patch_sample:
             repeat = int(np.ceil(self._patch_sample / len(pts_input)))
-            pts_input = np.tile(pts_input, (repeat, 1))[:self._patch_sample]
+            pts_input = np.tile(pts_input, (repeat, 1))[: self._patch_sample]
 
         ort_inputs: dict[str, np.ndarray] = {
             "pts": pts_input[np.newaxis],
@@ -98,12 +110,12 @@ class MiniSpinNet:
             ort_inputs["des_r"] = np.array([des_r], dtype=np.float32)
         return ort_inputs
 
-    def _postprocess(self, outputs: List[np.ndarray]) -> np.ndarray:
+    def _postprocess(self, output: List[np.ndarray]) -> PointFeatureResult:
         """Convert MiniSpinNet outputs to a `(K, C)` feature matrix."""
-        if not outputs:
+        if not output:
             raise ValueError("MiniSpinNet inference returned no outputs.")
 
-        features = np.asarray(outputs[0])
+        features = np.asarray(output[0])
         if features.ndim == 3 and features.shape[0] == 1:
             features = features[0]
-        return features.astype(np.float32, copy=False)
+        return PointFeatureResult(descriptors=features.astype(np.float32, copy=False))

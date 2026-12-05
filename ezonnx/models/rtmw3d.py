@@ -1,75 +1,31 @@
-from typing import Any,Tuple,Dict,List,Union,Optional
 from itertools import product
+from typing import Tuple
+
 import cv2
 import numpy as np
-from ezonnx.core.inferencer import Inferencer
-from .rtmdet import RTMDet
+
 from .rtmpose import RTMPose
-from ..data_classes.object_detection import ObjectDetectionResult,PoseDetectionResult
-from ..ops.preprocess import standard_preprocess, image_from_path
+
 
 class RTMW3D(RTMPose):
-    def __init__(self,
-                 identifier:str="x-384",
-                 person_detector:Inferencer=None,
-                 kpt_thresh = 0.3,
-                 onnx_path:Optional[str]=None):
-        # person detector
-        if person_detector is None:
-            self._person_det = RTMDet("m-person")
-        else:
-            self._person_det = person_detector
-        
-        # build
-        self._check_backbone(identifier,["x-384"])
-        if onnx_path is None:
-            # Initialize model
-            repo_id = f"bukuroo/RTMW3D-ONNX"
-            filename = f"rtmw3d_{identifier}.onnx"
-            self.sess = self._download_and_compile(repo_id, filename)
-        else:
-            self.sess = self._compile_from_path(onnx_path)
-        self.input_size = self.sess.get_inputs()[0].shape[2:]
-        self.input_size_wh = self.input_size[::-1]
-        self.kpt_thresh = kpt_thresh
+    """3D whole-body pose estimation from one image."""
 
-                # Mean value of the root z-axis of datasets
-        # These values are statistics from the training set
-        self.root_z = [5.14388]
-        self.z_range = 2.1744869
+    repo_id = "bukuroo/RTMW3D-ONNX"
+    model_slug = "rtmw3d"
+    identifiers = ("x-384",)
+    default_identifier = "x-384"
+    default_keypoint_count = 133
+    coordinate_count = 3
+    default_iou_thresh = 0.45
 
-    
-    def _postprocess(self,
-                    outputs: List[np.ndarray],
-                    model_input_size: Tuple[int, int],
-                    center: Tuple[int, int],
-                    scale: Tuple[int, int],
-                    simcc_split_ratio: float = 2.0
-                    ) -> Tuple[np.ndarray, np.ndarray]:
-        """Postprocess for RTMPose model output.
-
-        Args:
-            outputs (np.ndarray): Output of RTMPose model.
-            model_input_size (tuple): RTMPose model Input image size.
-            center (tuple): Center of bbox in shape (x, y).
-            scale (tuple): Scale of bbox in shape (w, h).
-            simcc_split_ratio (float): Split ratio of simcc.
-
-        Returns:
-            tuple:
-            - keypoints (np.ndarray): Rescaled keypoints.
-            - scores (np.ndarray): Model predict scores.
-        """
-        # use simcc to decode
-        simcc_x, simcc_y, simcc_z = outputs
-        keypoints, keypoints_simcc, scores = self._decode(simcc_x, simcc_y, simcc_z, simcc_split_ratio)
-
-        # rescale keypoints
-        keypoints[:,:,:2] = keypoints[:,:,:2] / model_input_size * scale + center - scale / 2
-
+    def _decode_keypoints(
+        self, output: list[np.ndarray], *, center: np.ndarray, scale: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        keypoints, _, scores = self._decode(*output)
+        keypoints[..., :2] = (
+            keypoints[..., :2] / self.input_size_wh * scale + center - scale / 2
+        )
         return keypoints, scores
-    
-
 
     def _get_simcc_maximum(self,
                         simcc_x: np.ndarray,

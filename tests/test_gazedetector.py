@@ -22,8 +22,14 @@ def test_local_paths_and_default_model_names(monkeypatch):
     monkeypatch.setattr(gaze, "get_weights", get_weights)
     monkeypatch.setattr(gaze, "YuNet", lambda **kwargs: kwargs)
     monkeypatch.setattr(gaze.ort, "InferenceSession", session)
-    model = GazeDetector(face_onnx_path="face", gaze_onnx_path="gaze", head_pose_onnx_path="pose",
-                         landmarks_onnx_path="landmarks", eye_state_onnx_path="eye")
+    model = GazeDetector(
+        face_onnx_path="face",
+        gaze_onnx_path="gaze",
+        head_pose_onnx_path="pose",
+        landmarks_onnx_path="landmarks",
+        eye_state_onnx_path="eye",
+        cuda=False,
+    )
     assert not downloads
     assert model.face_detector["onnx_path"] == "face"
     assert [path for path, _ in sessions] == ["gaze", "pose", "landmarks", "eye"]
@@ -44,9 +50,7 @@ def test_faces_blink_and_camera_angle(tmp_path, threshold, expected):
         boxes=np.array([[20, 20, 100, 100], [110, 20, 190, 100]], dtype=np.float32),
         scores=np.array([0.95, 0.9], dtype=np.float32),
     )
-    model.head_pose_model = SimpleNamespace(
-        run=lambda *a: [np.array([[0.0]], np.float32)] * 3
-    )
+    model.head_pose_model = SimpleNamespace(run=lambda *a: [np.array([[0.0]], np.float32)] * 3)
     points = np.zeros((35, 2), np.float32)
     points[:4] = [[0.57, 0.4], [0.72, 0.4], [0.28, 0.4], [0.43, 0.4]]
     model.landmarks_model = SimpleNamespace(run=lambda *a: [points[None].reshape(1, 70)])
@@ -95,7 +99,7 @@ def test_no_faces_and_invalid_gaze():
     assert result.gaze_vectors.shape == (0, 3)
     assert result.eye_centers.shape == (0, 2, 2)
     np.testing.assert_array_equal(result.visualized_img, image)
-    assert model._postprocess(np.zeros(3), 0) is None
+    assert model._decode_gaze(np.zeros(3), 0) is None
     with pytest.raises(ValueError, match="BGR"):
         model(image[..., 0])
 
@@ -104,7 +108,7 @@ def test_large_eye_crop_is_area_resampled_before_normalization():
     eye = np.zeros((320, 320, 3), dtype=np.uint8)
     eye[::10] = (50, 100, 200)
 
-    tensor = GazeDetector._preprocess(eye, 32, eye_state=True)
+    tensor = GazeDetector._preprocess(eye, size=32, eye_state=True)
 
     assert tensor.shape == (1, 3, 32, 32)
     expected = (np.array([5, 10, 20], dtype=np.float32) - 127) / 255

@@ -1,331 +1,274 @@
-import time
-from typing import Any,Tuple,Dict,List,Union,Optional
-
-import cv2
 import numpy as np
-from ezonnx.core.inferencer import Inferencer
-from ..data_classes.segmentation import SAMSegmentationResult
-from ..ops.preprocess import standard_preprocess, image_from_path
+import cv2
 
-class SAM2:
-    """SAM2 ONNX model for image segmentation.
-    Model weights are v2.1
+from ..core.inferencer import Inferencer
+from ..data_classes.segmentation import PromptSegmentationResult, SAMEmbeddingResult
+from ..ops.preprocess import image_from_path, standard_preprocess
 
-    Args:
-        identifier (str): Model identifier. One of "tiny", "small", "base_plus", "large".
-    
-    Attributes:
-        encoder (SAM2Encoder): The SAM2 encoder model.
-        decoder (SAM2Decoder): The SAM2 decoder model.
-        orig_im_size (Tuple[int, int]): Original image size (height, width).
-        point_coords (Dict[int, np.ndarray]): Dictionary of point coordinates for each label id.
-        box_coords (Dict[int, np.ndarray]): Dictionary of box coordinates for each label id.
-        point_labels (Dict[int, np.ndarray]): Dictionary of point labels for each label id.
-        masks (Dict[int, np.ndarray]): Dictionary of masks for each label id.
-    
-    """
-    def __init__(self, identifier: str) -> None:
-        # Initialize models
-        self.identifier = identifier
-        self.encoder = SAM2Encoder(identifier)
-        self.orig_im_size = self.encoder.input_shape[2:]
-        self.decoder = None
-        
-        self.point_coords = {}
-        self.box_coords = {}
-        self.point_labels = {}
-        self.masks = {}
-        self.scores = {}
-
-    def set_image(self, image: Union[np.ndarray,str]) -> None:
-        '''Set the input image and extract image embeddings.
-        
-        Args:
-            image (np.ndarray): Input image in shape (H, W, 3).
-
-        Returns:
-            None
-        '''
-        image = image_from_path(image)
-        self.original_image = image
-        self.image_embeddings = self.encoder(image)
-        self.orig_im_size = (image.shape[0], image.shape[1])
-        if self.decoder is not None:
-            del self.decoder # free memory
-        self.decoder = SAM2Decoder(self.identifier, 
-                                   self.encoder.input_shape[2:],
-                                   self.orig_im_size)
-        self.reset_points()
-
-    def set_point(self, 
-                  point_coords: Tuple[int, int], 
-                  is_positive: bool, 
-                  label_id: int
-                  ) -> SAMSegmentationResult:
-        '''Set a point to the model and update the mask.
-
-        Args:
-            point_coords (Tuple[int, int]): Coordinates of the point (x, y) in (W, H) format.
-            is_positive (bool): Whether the point is a positive or negative point.
-            label_id (int): Label ID for the point.
-
-        Returns:
-            SAMSegmentationResult: Segmentation result with updated masks.
-        '''
-
-        if label_id not in self.point_coords:
-            self.point_coords[label_id] = np.array([point_coords])
-            self.point_labels[label_id] = np.array([1 if is_positive else 0])
-        else:
-            self.point_coords[label_id] = np.append(self.point_coords[label_id], np.array([point_coords]), axis=0)
-            self.point_labels[label_id] = np.append(self.point_labels[label_id], 1 if is_positive else 0)
-
-        return self._decode_mask(label_id)
-
-    def set_box(self, 
-                box_coords: Tuple[Tuple[int, int], Tuple[int, int]], 
-                label_id: int
-                ) -> SAMSegmentationResult:
-        '''Set a bounding box for the model and update the mask.
-
-        Args:
-            box_coords (Tuple[Tuple[int, int], Tuple[int, int]]): Coordinates of
-                the box ((x1, y1), (x2, y2)) in (W, H) format.
-            label_id (int): Label ID for the box.
-        
-        Returns:
-            SAMSegmentationResult: Segmentation result with updated masks.
-        '''
-
-        point_coords = np.array([box_coords[0], box_coords[1]]) # Convert from 1x4 to 2x2
-
-        self.box_coords[label_id] = point_coords
-
-        return self._decode_mask(label_id)
-
-    def _decode_mask(self, label_id: int
-                     ) -> SAMSegmentationResult:
-        '''Decode the mask for the given label ID.
-
-        Args:
-            label_id (int): Label ID for the mask to decode.
-
-        Returns:
-            SAMSegmentationResult: Segmentation result with updated masks.
-        '''
-        
-        concat_coords, concat_labels = self._merge_points_and_boxes(label_id)
-
-        high_res_feats_0, high_res_feats_1, image_embed = self.image_embeddings
-        if concat_coords.size == 0:
-            mask = np.zeros((self.orig_im_size[0], self.orig_im_size[1]), dtype=np.uint8)
-        else:
-            mask, score = self.decoder(image_embed, high_res_feats_0, high_res_feats_1, concat_coords, concat_labels)
-        self.masks[label_id] = mask
-        self.scores[label_id] = score
-
-        return SAMSegmentationResult(
-            original_img=self.original_image,
-            masks = self.masks,
-            scores= self.scores)
-
-    def _merge_points_and_boxes(self, label_id: int) -> Tuple[np.ndarray, np.ndarray]:
-        concat_coords = []
-        concat_labels = []
-        has_points = label_id in self.point_coords
-        has_boxes = label_id in self.box_coords
-
-        if not has_points and not has_boxes:
-            return np.array([]), np.array([])
-
-        if has_points:
-            concat_coords.append(self.point_coords[label_id])
-            concat_labels.append(self.point_labels[label_id])
-        if has_boxes:
-            concat_coords.append(self.box_coords[label_id])
-            concat_labels.append(np.array([2, 3]))
-        concat_coords = np.concatenate(concat_coords, axis=0)
-        concat_labels = np.concatenate(concat_labels, axis=0)
-
-        return concat_coords, concat_labels
-
-    def remove_point(self,  
-                     point_coords: Tuple[int, int], 
-                     label_id: int
-                     ) -> SAMSegmentationResult:
-        '''Remove a point from the model and update the mask.
-
-        Args:
-            point_coords (Tuple[int, int]): Coordinates of the point (x, y) in (W, H) format.
-            label_id (int): Label ID for the point.
-
-        Returns:
-            SAMSegmentationResult: Segmentation result with updated masks.
-        '''
-        point_id = np.where((self.point_coords[label_id][:, 0] == point_coords[0]) & (self.point_coords[label_id][:, 1] == point_coords[1]))[0][0]
-        self.point_coords[label_id] = np.delete(self.point_coords[label_id], point_id, axis=0)
-        self.point_labels[label_id] = np.delete(self.point_labels[label_id], point_id, axis=0)
-
-        return self._decode_mask(label_id)
-
-    def remove_box(self, 
-                   label_id: int
-                   ) -> SAMSegmentationResult:
-        '''Remove a box from the model and update the mask.
-
-        Args:
-            label_id (int): Label ID for the box.
-
-        Returns:
-            SAMSegmentationResult: Segmentation result with updated masks.
-        '''
-        del self.box_coords[label_id]
-        return self._decode_mask(label_id)
-
-    def get_masks(self) -> Dict[int, np.ndarray]:
-        """Get the current masks.
-        
-        Returns:
-            Dict[int, np.ndarray]: Dictionary of masks with label ids as keys.
-        """
-        return self.masks
-
-    def reset_points(self) -> None:
-        """Reset all points, boxes, and masks."""
-        self.point_coords = {}
-        self.box_coords = {}
-        self.point_labels = {}
-        self.masks = {}
 
 class SAM2Encoder(Inferencer):
-    def __init__(self, identifier: str) -> None:
-        self._check_backbone(identifier, 
-                    ["tiny", "small","base_plus","large"])
-        # Initialize model
-        repo_id = f"bukuroo/SAM2-ONNX"
-        filename = f"sam2_{identifier.replace('_', '-')}_encoder.onnx"
-        self.sess = self._download_and_compile(repo_id, filename)
-        self.input_name = self.sess.get_inputs()[0].name
+    """Encode an image for SAM2 prompt segmentation."""
 
-        # Get model info
-        self._get_input_details()
-        self._get_output_details()
+    repo_id = "bukuroo/SAM2-ONNX"
+    model_slug = "sam2"
+    identifiers = ("tiny", "small", "base-plus", "large")
+    default_identifier = "tiny"
+    feature_indices = (2, 0, 1)
 
-    def __call__(self,image:Union[str, np.ndarray]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        image = image_from_path(image)
-        self.img_height, self.img_width = image.shape[:2]
-        input_tensor = self._preprocess(image)
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        onnx_path: str | None = None,
+        cuda: bool = True,
+    ) -> None:
+        if onnx_path is None:
+            identifier = self.default_identifier if identifier is None else identifier
+            self._check_identifier(identifier, self.identifiers)
+            self.sess = self._download_and_compile(
+                self.repo_id, f"{self.model_slug}_{identifier}_encoder.onnx", cuda=cuda
+            )
+        else:
+            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
 
-        outputs = self.sess.run(self.output_names, {self.input_names[0]: input_tensor})
+        model_input = self.sess.get_inputs()[0]
+        self.input_name = model_input.name
+        self.input_size = tuple(model_input.shape[2:])
 
-        return self._postprocess(outputs)
+    def __call__(self, input: str | np.ndarray) -> SAMEmbeddingResult:
+        image = image_from_path(input)
+        output = self.sess.run(None, {self.input_name: self._preprocess(image)})
+        return self._postprocess(output, original_img=image)
 
-    def _preprocess(self, image: np.ndarray) -> np.ndarray:
-        return standard_preprocess(image, 
-                            (self.input_height, self.input_width))
+    def _preprocess(self, input: str | np.ndarray) -> np.ndarray:
+        height, width = self.input_size
+        return standard_preprocess(image_from_path(input), (width, height))
 
-    def _postprocess(self, outputs: List[np.ndarray]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        high_res_feats_0, high_res_feats_1, image_embed = outputs[0], outputs[1], outputs[2]
-        return high_res_feats_0, high_res_feats_1, image_embed
-
-    def _get_input_details(self) -> None:
-        model_inputs = self.sess.get_inputs()
-        self.input_names = [model_inputs[i].name for i in range(len(model_inputs))]
-
-        self.input_shape = model_inputs[0].shape
-        self.input_height = self.input_shape[2]
-        self.input_width = self.input_shape[3]
-
-    def _get_output_details(self) -> None:
-        model_outputs = self.sess.get_outputs()
-        self.output_names = [model_outputs[i].name for i in range(len(model_outputs))]
+    def _postprocess(
+        self, output: list[np.ndarray], *, original_img: np.ndarray
+    ) -> SAMEmbeddingResult:
+        embedding, high_res_0, high_res_1 = (output[i] for i in self.feature_indices)
+        return SAMEmbeddingResult(
+            original_img=original_img,
+            input_size=self.input_size,
+            embedding=embedding,
+            high_res_features=(high_res_0, high_res_1),
+        )
 
 
 class SAM2Decoder(Inferencer):
-    """SAM2 Decoder ONNX model for image segmentation.
+    """Segment one object from its image embedding and prompts."""
 
-    Args:
-        identifier (str): Model identifier. One of "tiny", "small", "base_plus", "large".
-        encoder_input_size (Tuple[int, int]): Input size of the encoder (height, width).
-        orig_im_size (Tuple[int, int], optional): Original image size (height, width). If not provided, it will be set to encoder_input_size.
-        mask_threshold (float, optional): Threshold for mask binarization. Default is 0.0.
+    repo_id = SAM2Encoder.repo_id
+    model_slug = SAM2Encoder.model_slug
+    identifiers = SAM2Encoder.identifiers
+    default_identifier = SAM2Encoder.default_identifier
+    default_mask_thresh = 0.0
+    uses_original_size = True
 
-    """
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        onnx_path: str | None = None,
+        mask_thresh: float | None = None,
+        cuda: bool = True,
+    ) -> None:
+        if onnx_path is None:
+            identifier = self.default_identifier if identifier is None else identifier
+            self._check_identifier(identifier, self.identifiers)
+            self.sess = self._download_and_compile(
+                self.repo_id, f"{self.model_slug}_{identifier}_decoder.onnx", cuda=cuda
+            )
+        else:
+            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
 
-    def __init__(self, identifier: str,
-                 encoder_input_size: Tuple[int, int],
-                 orig_im_size: Tuple[int, int] = None,
-                 mask_threshold: float = 0.0) -> None:
-        self._check_backbone(identifier, 
-                    ["tiny", "small","base_plus","large"])
-        # Initialize model
-        repo_id = f"bukuroo/SAM2-ONNX"
-        filename = f"sam2_{identifier.replace('_', '-')}_decoder.onnx"
-        self.sess = self._download_and_compile(repo_id, filename)
+        self.mask_thresh = self.default_mask_thresh if mask_thresh is None else mask_thresh
+        self.input_names = [value.name for value in self.sess.get_inputs()]
 
-        self.orig_im_size = orig_im_size if orig_im_size is not None else encoder_input_size
-        self.encoder_input_size = encoder_input_size
-        self.mask_threshold = mask_threshold
-        self.scale_factor = 4
+    def __call__(
+        self,
+        input: SAMEmbeddingResult,
+        *,
+        points: np.ndarray | None = None,
+        point_labels: np.ndarray | None = None,
+        box: np.ndarray | tuple[float, float, float, float] | None = None,
+        object_id: int = 0,
+    ) -> PromptSegmentationResult:
+        tensors = self._preprocess(input, points=points, point_labels=point_labels, box=box)
+        original_img = input.original_img
+        if not tensors:
+            return PromptSegmentationResult.empty(original_img)
+        output = self.sess.run(None, dict(zip(self.input_names, tensors)))
+        return self._postprocess(output, original_img=original_img, object_id=object_id)
 
-        # Get model info
-        self._get_input_details()
-        self._get_output_details()
+    def _preprocess(
+        self,
+        input: SAMEmbeddingResult,
+        *,
+        points: np.ndarray | None,
+        point_labels: np.ndarray | None,
+        box: np.ndarray | tuple[float, float, float, float] | None,
+    ) -> list[np.ndarray]:
+        coords = np.empty((0, 2), np.float32) if points is None else np.asarray(points, np.float32)
+        if coords.ndim != 2 or coords.shape[1] != 2:
+            raise ValueError("points must have shape (N, 2) with (x, y) coordinates.")
+        labels = (
+            np.ones(len(coords), np.float32)
+            if point_labels is None
+            else np.asarray(point_labels, np.float32)
+        )
+        if labels.shape != (len(coords),) or not np.isin(labels, [0, 1]).all():
+            raise ValueError("point_labels must be 0 or 1, with one label per point.")
+        if box is not None:
+            coords = np.concatenate((coords, np.asarray(box, np.float32).reshape(2, 2)))
+            labels = np.append(labels, np.array([2, 3], np.float32))
+        if len(coords) == 0:
+            return []
 
-    def __call__(self, image_embed: np.ndarray,
-                 high_res_feats_0: np.ndarray, high_res_feats_1: np.ndarray,
-                 point_coords: np.ndarray, point_labels: np.ndarray
-                 ) -> Tuple[np.ndarray, float]:
+        height, width = input.original_img.shape[:2]
+        input_height, input_width = input.input_size
+        scale = np.array([input_width / width, input_height / height], dtype=np.float32)
+        tensors = [
+            input.embedding,
+            *input.high_res_features,
+            (coords * scale)[None],
+            labels[None],
+            np.zeros((1, 1, input_height // 4, input_width // 4), dtype=np.float32),
+            np.zeros(1, dtype=np.float32),
+        ]
+        if self.uses_original_size:
+            tensors.append(np.array([height, width], dtype=np.int32))
+        return tensors
 
-        inputs = self._preprocess(image_embed, high_res_feats_0, high_res_feats_1, point_coords, point_labels)
-
-        outputs = self.sess.run(self.output_names,
-                            {self.input_names[i]: inputs[i] for i in range(len(self.input_names))})
-
-        return self._postprocess(outputs)
-
-    def _preprocess(self, image_embed: np.ndarray,
-                       high_res_feats_0: np.ndarray, high_res_feats_1: np.ndarray,
-                       point_coords: np.ndarray, point_labels: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-
-        input_point_coords, input_point_labels = self._prepare_points(point_coords, point_labels)
-
-        num_labels = input_point_labels.shape[0]
-        mask_input = np.zeros((num_labels, 1, self.encoder_input_size[0] // self.scale_factor, self.encoder_input_size[1] // self.scale_factor), dtype=np.float32)
-        has_mask_input = np.array([0], dtype=np.float32)
-        original_size = np.array([self.orig_im_size[0], self.orig_im_size[1]], dtype=np.int32)
-
-        return image_embed, high_res_feats_0, high_res_feats_1, input_point_coords, input_point_labels, mask_input, has_mask_input, original_size
+    def _postprocess(
+        self, output: list[np.ndarray], *, original_img: np.ndarray, object_id: int
+    ) -> PromptSegmentationResult:
+        masks, scores = output
+        scores = scores.reshape(-1)
+        best = int(np.argmax(scores))
+        mask = masks[0, best]
+        height, width = original_img.shape[:2]
+        if mask.shape != (height, width):
+            mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_LINEAR)
+        return PromptSegmentationResult(
+            original_img=original_img,
+            masks=(mask > self.mask_thresh)[None],
+            object_ids=np.array([object_id]),
+            scores=scores[best : best + 1],
+        )
 
 
-    def _prepare_points(self, point_coords: np.ndarray, point_labels: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+class SAM2(Inferencer):
+    """SAM 2.1 prompt segmentation with one-shot and interactive inference."""
 
-        input_point_coords = point_coords[np.newaxis, ...]
-        input_point_labels = point_labels[np.newaxis, ...]
+    encoder_class = SAM2Encoder
+    decoder_class = SAM2Decoder
 
-        input_point_coords[..., 0] = input_point_coords[..., 0] / self.orig_im_size[1] * self.encoder_input_size[1]  # Normalize x
-        input_point_coords[..., 1] = input_point_coords[..., 1] / self.orig_im_size[0] * self.encoder_input_size[0]  # Normalize y
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        encoder_onnx_path: str | None = None,
+        decoder_onnx_path: str | None = None,
+        mask_thresh: float | None = None,
+        cuda: bool = True,
+    ) -> None:
+        self.encoder = self.encoder_class(identifier, onnx_path=encoder_onnx_path, cuda=cuda)
+        self.decoder = self.decoder_class(
+            identifier, onnx_path=decoder_onnx_path, mask_thresh=mask_thresh, cuda=cuda
+        )
+        self._embedding: SAMEmbeddingResult | None = None
+        self.reset_points()
 
-        return input_point_coords.astype(np.float32), input_point_labels.astype(np.float32)
+    def __call__(
+        self,
+        input: str | np.ndarray,
+        *,
+        points: np.ndarray | None = None,
+        point_labels: np.ndarray | None = None,
+        box: np.ndarray | tuple[float, float, float, float] | None = None,
+    ) -> PromptSegmentationResult:
+        embedding = self._preprocess(input)
+        return self.decoder(embedding, points=points, point_labels=point_labels, box=box)
 
-    def _postprocess(self, 
-                     outputs: List[np.ndarray]
-                     ) -> Tuple[np.ndarray, float]:
+    def _preprocess(self, input: str | np.ndarray) -> SAMEmbeddingResult:
+        return self.encoder(input)
 
-        score = float(outputs[1].squeeze())
-        masks = outputs[0]
-        masks = masks > self.mask_threshold
-        masks = masks.astype(np.uint8).squeeze()
+    def _postprocess(
+        self, output: dict[int, PromptSegmentationResult], *, original_img: np.ndarray
+    ) -> PromptSegmentationResult:
+        results = [result for result in output.values() if len(result.masks)]
+        if not results:
+            return PromptSegmentationResult.empty(original_img)
+        return PromptSegmentationResult(
+            original_img=original_img,
+            masks=np.concatenate([result.masks for result in results]),
+            object_ids=np.concatenate([result.object_ids for result in results]),
+            scores=np.concatenate([result.scores for result in results]),
+        )
 
-        return masks, score
+    def set_image(self, input: str | np.ndarray) -> None:
+        """Cache an embedding for interactive prompts on this image."""
+        self._embedding = self._preprocess(input)
+        self.reset_points()
 
-    # def _set_image_size(self, orig_im_size: Tuple[int, int]) -> None:
-    #     self.orig_im_size = orig_im_size
+    def reset_points(self) -> None:
+        """Clear all interactive prompts and masks."""
+        self._points: dict[int, list[tuple[tuple[int, int], bool]]] = {}
+        self._boxes: dict[int, tuple[float, float, float, float]] = {}
+        self._results: dict[int, PromptSegmentationResult] = {}
 
-    def _get_input_details(self) -> None:
-        model_inputs = self.sess.get_inputs()
-        self.input_names = [model_inputs[i].name for i in range(len(model_inputs))]
+    def _get_embedding(self) -> SAMEmbeddingResult:
+        if self._embedding is None:
+            raise ValueError("Call set_image before adding interactive prompts.")
+        return self._embedding
 
-    def _get_output_details(self) -> None:
-        model_outputs = self.sess.get_outputs()
-        self.output_names = [model_outputs[i].name for i in range(len(model_outputs))]
+    def get_result(self) -> PromptSegmentationResult:
+        """Return the current masks for the interactive image."""
+        return self._postprocess(self._results, original_img=self._get_embedding().original_img)
+
+    def _update_prompt(
+        self,
+        object_id: int,
+        points: list[tuple[tuple[int, int], bool]],
+        box: tuple[float, float, float, float] | None,
+    ) -> PromptSegmentationResult:
+        result = self.decoder(
+            self._get_embedding(),
+            points=np.array([point for point, _ in points], dtype=np.float32).reshape(-1, 2),
+            point_labels=np.array([label for _, label in points], dtype=np.float32),
+            box=box,
+            object_id=object_id,
+        )
+        self._points[object_id] = points
+        if box is None:
+            self._boxes.pop(object_id, None)
+        else:
+            self._boxes[object_id] = box
+        self._results[object_id] = result
+        return self.get_result()
+
+    def set_point(
+        self, point: tuple[int, int], *, is_positive: bool = True, object_id: int = 0
+    ) -> PromptSegmentationResult:
+        points = [*self._points.get(object_id, []), (point, is_positive)]
+        return self._update_prompt(object_id, points, self._boxes.get(object_id))
+
+    def remove_point(
+        self, point: tuple[int, int], *, object_id: int = 0
+    ) -> PromptSegmentationResult:
+        points = self._points.get(object_id, []).copy()
+        for index, (coords, _) in enumerate(points):
+            if coords == point:
+                del points[index]
+                break
+        return self._update_prompt(object_id, points, self._boxes.get(object_id))
+
+    def set_box(
+        self, box: tuple[float, float, float, float], *, object_id: int = 0
+    ) -> PromptSegmentationResult:
+        return self._update_prompt(object_id, self._points.get(object_id, []), box)
+
+    def remove_box(self, *, object_id: int = 0) -> PromptSegmentationResult:
+        return self._update_prompt(object_id, self._points.get(object_id, []), None)

@@ -27,9 +27,7 @@ def test_hugging_face_weights(identifier):
     sess = FakeSession()
     with patch.object(ZipDepth, "_download_and_compile", return_value=sess) as download:
         model = ZipDepth(identifier, cuda=False)
-    download.assert_called_once_with(
-        "bukuroo/ZipDepth-ONNX", "zipdepth_default.onnx", cuda=False
-    )
+    download.assert_called_once_with("bukuroo/ZipDepth-ONNX", "zipdepth_default.onnx", cuda=False)
     assert model.sess is sess
 
 
@@ -66,7 +64,7 @@ def test_constant_output():
     with patch.object(ZipDepth, "_compile_from_path", return_value=sess):
         model = ZipDepth(onnx_path="model.onnx")
     image = np.zeros((33, 46, 3), dtype=np.uint8)
-    result = model._postprocess(np.full((1, 1, 32, 64), 4, dtype=np.float32), image)
+    result = model._postprocess(np.full((1, 1, 32, 64), 4, dtype=np.float32), original_img=image)
     assert np.all(result.inverse_depth == 4)
     assert not np.any(result.normalized_inverse_depth)
     expected = cv2.applyColorMap(np.zeros(image.shape[:2], dtype=np.uint8), cv2.COLORMAP_PLASMA)

@@ -1,131 +1,116 @@
-from typing import Any,Tuple,Dict,List,Union,Optional
-from copy import deepcopy
 import cv2
 import numpy as np
 import onnxruntime as ort
-from ezonnx.core.inferencer import Inferencer
-from .rtmpose import RTMPose
-from ..data_classes.object_detection import ObjectDetectionResult,PoseDetectionResult
-from ..ops.preprocess import standard_preprocess, image_from_path,coco_h36m
+
+from ..core.inferencer import Inferencer
+from ..data_classes.motion import MotionResult
 from ..ops.postprocess import apply_savgol_filter_to_skeleton
+from ..ops.preprocess import coco_h36m
+from .rtmpose import RTMPose
+
 
 class MotionBERT3D(Inferencer):
-    '''MotionBERT ONNX model for 3D human pose estimation from 2D keypoints.
-    
-    Args:
-        n_frames (int): Number of input frames for the model. Choose from [27,81,243]. Default is 27.
-        pose_detector (Inferencer): 2D pose detector. If None, RTMPose "m" model will be used.
-        kpt_thresh (float): Keypoint confidence threshold for the 2D pose detector. Default is 0.3.
-        onnx_path (Optional[str]): Path to the ONNX model file. If None
-    '''
-    def __init__(self,
-                 n_frames:int=27,
-                 pose_detector:Inferencer=None,
-                 kpt_thresh = 0.3,
-                 onnx_path:Optional[str]=None):
-        self.n_frames = n_frames
+    """Lift a video or a (T, 17, 2) sequence of COCO keypoints to 3D.
 
-        if pose_detector is None:
-            
-            self._pose_det = RTMPose("m",kpt_thresh=kpt_thresh)
-        else:
-            self._pose_det = pose_detector
-        
-        # build
-        identifier = n_frames
-        self._check_backbone(identifier,[27,81,243])
+    Both inputs are normalized and converted to H36M joint order before inference.
+    """
+
+    def __init__(
+        self,
+        identifier: str | None = None,
+        *,
+        onnx_path: str | None = None,
+        pose_detector: Inferencer | None = None,
+        cuda: bool = True,
+    ) -> None:
         if onnx_path is None:
-            # Initialize model
-            repo_id = f"bukuroo/MotionBERT3D-ONNX"
-            filename = f"motionbert3d_{identifier}.onnx"
-            self.sess = self._download_and_compile(repo_id, filename)
+            identifier = "27" if identifier is None else identifier
+            self._check_identifier(identifier, ("27", "81", "243"))
+            self.sess = self._download_and_compile(
+                "bukuroo/MotionBERT3D-ONNX", f"motionbert3d_{identifier}.onnx", cuda=cuda
+            )
         else:
-            self.sess = self._compile_from_path(onnx_path)
+            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
 
-        self.kpt_thresh = kpt_thresh
+        self.n_frames = self.sess.get_inputs()[0].shape[1]
+        if not isinstance(self.n_frames, int) or self.n_frames <= 0:
+            raise ValueError("The ONNX model must declare a fixed positive frame count.")
+        self._pose_detector = pose_detector
+        self._cuda = cuda
 
-    def __call__(self,
-                 video:str=None,
-                 poses:np.ndarray=None,
-                 stride:int=5,
-                 start_frame:int=0,
-                 end_frame:int=-1
-                 )-> Tuple[np.ndarray,np.ndarray]:
-        """Run inference on the input image.
+    def __call__(
+        self,
+        input: str | np.ndarray,
+        *,
+        stride: int = 5,
+        start_frame: int = 0,
+        end_frame: int | None = None,
+    ) -> MotionResult:
+        if not 1 <= stride <= self.n_frames:
+            raise ValueError(f"stride must be between 1 and {self.n_frames}.")
+        if start_frame < 0 or (end_frame is not None and end_frame <= start_frame):
+            raise ValueError("Expected 0 <= start_frame < end_frame.")
+        keypoints_2d = self._preprocess(input, start_frame=start_frame, end_frame=end_frame)
+        output = pose2d_to_3d(self.sess, keypoints_2d, input_len=self.n_frames, stride=stride)
+        return self._postprocess(output, keypoints_2d=keypoints_2d)
 
-        Args:
-            video (str): Input video path.
-            poses (np.ndarray): Input 2D poses of shape (N, 17, 2). Either video or poses must be provided.
-            stride (int): Number of interval of 3D pose estimation. Default is 5.
-            start_frame (int): Start frame for inference. Default is 0.
-            end_frame (int): End frame for inference. Default is -1 (till the
-        
-        Returns:
-            Tuple[np.ndarray,np.ndarray]:
-                poses_3d (np.ndarray): Output 3D poses of shape (N, 17, 3).
-                poses_2d (np.ndarray): Input 2D poses of shape (N, 17, 2).
-        """
-        if video is None and poses is None:
-            raise ValueError("Please provide either video or poses.")
-        if video is not None and poses is not None:
-            raise ValueError("Please provide either video or poses, not both.")
-        if video is not None:
-            cap = cv2.VideoCapture(video)
-            if not cap.isOpened():
-                raise ValueError(f"Error opening video file {video}")
-            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            poses_2d = []
-            # kpt_scores_all = []
-            kpts_old = np.zeros((17,2))
-            kpt_score_old = np.zeros((17,))
-            # for i in range(frame_count):
-            count = 0
-            while True:
-                ret, frame = cap.read()
-                if count<start_frame:
-                    count += 1
-                    continue
-                if end_frame>0 and count>=end_frame:
-                    break
-                if not ret:
-                    break
-                det_result:PoseDetectionResult = self._pose_det(frame)
-
-                # normalize keypoints
-                if len(det_result.kpts)>0:
-                    kpts = normalize_skeleton(det_result.kpts[0])
-                    # kpt_scores = det_result.kpt_scores
-                    kpts_old = kpts
-                    # kpt_score_old = kpt_scores
-                else:
-                    kpts = kpts_old
-                    # kpt_scores = kpt_score_old
-                poses_2d.append(kpts)
-                # kpt_scores_all.append(kpt_scores)
-                count += 1
-                print(f"\rExtracting 2d poses {count}/{frame_count}", end="\r")
-            cap.release()
+    def _preprocess(
+        self,
+        input: str | np.ndarray,
+        *,
+        start_frame: int = 0,
+        end_frame: int | None = None,
+    ) -> np.ndarray:
+        if isinstance(input, str):
+            keypoints = self._read_video(input, start_frame, end_frame)
         else:
-            poses_2d = poses
-        # convert h36m format
-        poses_2d,_ = coco_h36m(np.array(poses_2d))
-        # apply filter
-        poses_2d = apply_savgol_filter_to_skeleton(poses_2d,window_length=25)
-        # convert to 3d
-        poses_3d = pose2d_to_3d(self.sess,
-                                poses_2d,
-                                input_len=self.n_frames,
-                                stride=stride
-                                )
-        # align spine to y axis
-        poses_3d = align_skeleton_to_y_axis(poses_3d)
+            keypoints = np.asarray(input, dtype=np.float32)
+            if keypoints.ndim == 3:
+                keypoints = keypoints[start_frame:end_frame]
+        if keypoints.ndim != 3 or keypoints.shape[1:] != (17, 2) or not len(keypoints):
+            raise ValueError("Expected at least one frame of COCO keypoints with shape (T, 17, 2).")
+        normalized = np.empty_like(keypoints)
+        previous = np.zeros((17, 2), dtype=np.float32)
+        for index, frame in enumerate(keypoints):
+            if np.isfinite(frame).all() and np.any(frame):
+                previous = normalize_skeleton(frame)
+            normalized[index] = previous
+        converted, _ = coco_h36m(normalized)
+        window = min(25, len(converted))
+        window -= (window + 1) % 2
+        if window >= 3:
+            return apply_savgol_filter_to_skeleton(converted, window_length=window)
+        return converted
 
-        return poses_3d, poses_2d
+    def _read_video(self, path: str, start_frame: int, end_frame: int | None) -> np.ndarray:
+        if self._pose_detector is None:
+            self._pose_detector = RTMPose(cuda=self._cuda)
+        capture = cv2.VideoCapture(path)
+        try:
+            if not capture.isOpened():
+                raise ValueError(f"Failed to open video {path!r}.")
+            if start_frame:
+                capture.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+            poses = []
+            previous = np.zeros((17, 2), dtype=np.float32)
+            while end_frame is None or start_frame + len(poses) < end_frame:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                result = self._pose_detector(frame)
+                if len(result.keypoints):
+                    previous = np.asarray(result.keypoints[0], dtype=np.float32)
+                poses.append(previous)
+            return np.asarray(poses, dtype=np.float32)
+        finally:
+            capture.release()
 
-    def _preprocess(self,image:np.ndarray)-> np.ndarray:
-        pass
-    def _postprocess(self, output: List[np.ndarray]) -> List:
-        pass
+    def _postprocess(self, output: np.ndarray, *, keypoints_2d: np.ndarray) -> MotionResult:
+        return MotionResult(
+            keypoints_2d=keypoints_2d,
+            keypoints_3d=align_skeleton_to_y_axis(output),
+        )
+
 
 # y軸中心での向きを揃える関数
 def align_skeleton_y_rotation(data):
@@ -189,7 +174,10 @@ def align_skeleton_to_y_axis(skeleton_data):
     mean_vector = np.mean(vectors_10_to_0, axis=0)
 
     # 平均ベクトルを正規化
-    mean_vector_norm = mean_vector / np.linalg.norm(mean_vector)
+    norm = np.linalg.norm(mean_vector)
+    if norm == 0:
+        return skeleton_data.copy()
+    mean_vector_norm = mean_vector / norm
 
     # Y軸方向の単位ベクトル
     y_axis = np.array([0, 1, 0])
@@ -240,56 +228,32 @@ def pose2d_to_3d(session:ort.InferenceSession,
     Returns:
         np.ndarray: Output 3D poses of shape (N, 17, 3).
     """
-    start_id=0
-    len_sample = len(poses_2d)
-    stacked_pose_3d = []
-    while True:
-        try:
-            padding_length=0
-            # 左右反転の水増しをして平均を取る
-            # 1 input
-            input_2D=poses_2d[start_id:start_id+input_len].astype("float32")
-            # score = kpt_scores_all[start_id:start_id+input_len].astype("float32")
-            if len(input_2D)<input_len:
-                padding_length = input_len - len(input_2D)
-                last_pose = input_2D[-1]  # 最後の姿勢
-                # 最後の姿勢をpadding_length分だけ繰り返す
-                padding = np.tile(last_pose, (padding_length, 1, 1))
-                # パディングを元の配列に結合
-                input_2D = np.concatenate([input_2D, padding], axis=0)
-            joints_left =  [4, 5, 6, 11, 12, 13]
-            joints_right = [1, 2, 3, 14, 15, 16]
-            input_2D_aug = deepcopy(input_2D)
-            input_2D_aug[ :, :, 0] *= -1
-            input_2D_aug[ :, joints_left + joints_right] = input_2D_aug[ :, joints_right + joints_left]
-            # motionbertの入力は(1,27,17,3) 3は[x,y,conf]
-            # infer
-            input_2D = np.concatenate([input_2D, np.ones((len(input_2D), 17, 1))], axis=-1).astype("float32")
-            input= np.expand_dims(input_2D,axis=0)
-            out = session.run(None,{"input":input})[0][0]
-            
-            # infer with augmented data
-            input_2D_aug = np.concatenate([input_2D_aug, np.ones((len(input_2D_aug), 17, 1))], axis=-1).astype("float32")
-            input_aug= np.expand_dims(input_2D_aug,axis=0)
-            out_aug = session.run(None,{"input":input_aug})[0][0]
+    input_name = session.get_inputs()[0].name
+    joints_left = [4, 5, 6, 11, 12, 13]
+    joints_right = [1, 2, 3, 14, 15, 16]
+    windows = []
+    for start in range(0, len(poses_2d), stride):
+        window = poses_2d[start:start + input_len]
+        padding = input_len - len(window)
+        if padding:
+            window = np.pad(window, ((0, padding), (0, 0), (0, 0)), mode="edge")
+        tensor = np.concatenate((window, np.ones((*window.shape[:2], 1))), axis=-1)
+        tensor = tensor[None].astype(np.float32)
+        flipped = tensor.copy()
+        flipped[..., 0] *= -1
+        flipped[:, :, joints_left + joints_right] = flipped[:, :, joints_right + joints_left]
 
-            out_aug[ :, :, 0] *= -1
-            out_aug[ :, joints_left + joints_right, :] = out_aug[ :, joints_right + joints_left, :] 
-
-            mean_out = (out + out_aug) / 2
-            stacked_pose_3d.append(mean_out.tolist())
-            start_id+=stride
-            print(f"\rConverting to 3D poses {start_id}/{len_sample}", end="\r")
-            if padding_length>0:
-                break
-        except Exception as e:
-            print(e)
+        prediction = session.run(None, {input_name: tensor})[0][0]
+        flipped_prediction = session.run(None, {input_name: flipped})[0][0]
+        flipped_prediction[..., 0] *= -1
+        flipped_prediction[:, joints_left + joints_right] = flipped_prediction[
+            :, joints_right + joints_left
+        ]
+        windows.append((prediction + flipped_prediction) / 2)
+        if start + input_len >= len(poses_2d):
             break
-    stacked_pose_3d = np.array(stacked_pose_3d)
-    poses_3d = average_overlapping_skeletons(stacked_pose_3d,stride)
-    if padding_length>0:
-        poses_3d = poses_3d[:-padding_length]
-    return poses_3d
+    return average_overlapping_skeletons(np.stack(windows), stride)[:len(poses_2d)]
+
 
 def normalize_skeleton(data):
     """

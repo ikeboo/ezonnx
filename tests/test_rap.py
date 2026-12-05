@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ezonnx.data_classes.registered_point_cloud import RegisteredPointCloud
+from ezonnx.data_classes.registered_point_cloud import PointCloudRegistrationResult
 from ezonnx.models.rap import registration as rap_module
 
 
@@ -32,7 +32,6 @@ def test_rap_downloads_models_from_hf_when_paths_are_not_provided(monkeypatch):
 
     monkeypatch.setattr(rap_module, "get_weights", fake_get_weights)
     monkeypatch.setattr(rap_module.ort, "InferenceSession", _DummySession)
-    monkeypatch.setattr(rap_module.os.path, "exists", lambda _path: False)
 
     model = rap_module.RAP()
 
@@ -50,7 +49,6 @@ def test_rap_call_returns_registered_point_cloud(monkeypatch):
 
     monkeypatch.setattr(rap_module, "get_weights", fake_get_weights)
     monkeypatch.setattr(rap_module.ort, "InferenceSession", _DummySession)
-    monkeypatch.setattr(rap_module.os.path, "exists", lambda _path: False)
 
     model = rap_module.RAP()
     point_clouds = [
@@ -66,31 +64,36 @@ def test_rap_call_returns_registered_point_cloud(monkeypatch):
         np.array(
             [
                 [1.0, 0.0, 0.0, 2.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0, 2.0],
+                [0.0, 0.0, 1.0, 2.0],
                 [0.0, 0.0, 0.0, 1.0],
             ],
             dtype=np.float64,
         ),
     ]
 
-    monkeypatch.setattr(model, "_load_inputs", lambda inputs: (point_clouds, ["", ""]))
-    monkeypatch.setattr(model, "_preprocess", lambda pcs: {"cond": np.zeros((8, 3), dtype=np.float32)})
-    monkeypatch.setattr(model, "_run_flow_model", lambda prep: np.zeros((8, 3), dtype=np.float32))
-    monkeypatch.setattr(model, "_postprocess", lambda prep, pred: (registered, transforms))
+    condition = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float32)
+    prepared = {
+        "parts_orig": point_clouds,
+        "primary_idx": 0,
+        "primary_trans": np.zeros(3),
+        "scale_val": 1,
+        "gt_trans": np.zeros(3),
+        "part_trans": np.zeros((2, 3)),
+        "offsets": [0, 4, 8],
+        "cond": np.vstack([condition, condition]),
+    }
+    monkeypatch.setattr(model, "_preprocess", lambda input: prepared)
+    monkeypatch.setattr(
+        model, "_run_flow_model", lambda prep: np.vstack([condition, condition + 2])
+    )
 
-    result = model(point_clouds)
+    result = model(input=point_clouds)
 
-    assert isinstance(result, RegisteredPointCloud)
-    assert len(result.data) == 2
-    assert len(result.original_data) == 2
-    assert len(result.translations) == 2
-    np.testing.assert_allclose(result.original_data[0], point_clouds[0])
-    np.testing.assert_allclose(result.original_data[1], point_clouds[1])
-    np.testing.assert_allclose(result.data[0], registered[0])
-    np.testing.assert_allclose(result.data[1], registered[1])
-    np.testing.assert_allclose(result.translations[1], transforms[1])
-    assert result.original_img.size == 0
+    assert isinstance(result, PointCloudRegistrationResult)
+    np.testing.assert_allclose(result.original_point_clouds, point_clouds)
+    np.testing.assert_allclose(result.point_clouds, registered, atol=1e-7)
+    np.testing.assert_allclose(result.transforms, transforms, atol=1e-7)
 
 
 def test_rap_preprocess_helpers_are_torch_free():

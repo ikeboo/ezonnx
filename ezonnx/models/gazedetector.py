@@ -11,9 +11,10 @@ from ..ops.preprocess import image_from_path
 from .yunet import YuNet
 
 HF_REPO_ID = "bukuroo/GazeDetector-ONNX"
-HF_FILENAMES = {role: f"gazedetector_default_{role}.onnx" for role in (
-    "gaze", "head-pose", "landmarks", "eye-state"
-)}
+HF_FILENAMES = {
+    role: f"gazedetector_default_{role}.onnx"
+    for role in ("gaze", "head-pose", "landmarks", "eye-state")
+}
 _POSE_OUTPUTS = ["angle_y_fc", "angle_p_fc", "angle_r_fc"]
 # OMZ demo and its open/closed example crops agree: index 1 means open
 # for the published ONNX, despite the model README listing the labels reversed.
@@ -42,17 +43,27 @@ class GazeDetector(Inferencer):
         face_size: int = 320,
         face_conf_thresh: float = 0.5,
         camera_angle_threshold_deg: float = 15.0,
-        cuda: bool = False,
+        cuda: bool = True,
     ) -> None:
-        if identifier is not None:
-            self._check_backbone(identifier, ["default"])
+        if any(
+            path is None
+            for path in (
+                gaze_onnx_path,
+                head_pose_onnx_path,
+                landmarks_onnx_path,
+                eye_state_onnx_path,
+            )
+        ):
+            identifier = "default" if identifier is None else identifier
+            self._check_identifier(identifier, ("default",))
         if not 0 <= camera_angle_threshold_deg <= 90:
             raise ValueError("camera_angle_threshold_deg must be in [0, 90].")
         if not isinstance(face_size, int) or face_size < 32 or face_size % 32:
             raise ValueError("face_size must be a positive integer multiple of 32.")
         self.camera_angle_threshold_deg = camera_angle_threshold_deg
-        self.face_detector = YuNet(size=face_size, conf_thresh=face_conf_thresh,
-                                   onnx_path=face_onnx_path)
+        self.face_detector = YuNet(
+            size=face_size, conf_thresh=face_conf_thresh, onnx_path=face_onnx_path
+        )
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
@@ -60,7 +71,7 @@ class GazeDetector(Inferencer):
 
         def load(role: str, path: str | None) -> ort.InferenceSession:
             path = path if path is not None else get_weights(HF_REPO_ID, HF_FILENAMES[role])
-            return ort.InferenceSession(path, sess_options=options, providers=providers)
+            return ort.InferenceSession(str(path), sess_options=options, providers=providers)
 
         self.gaze_model = load("gaze", gaze_onnx_path)
         self.head_pose_model = load("head-pose", head_pose_onnx_path)
@@ -71,7 +82,10 @@ class GazeDetector(Inferencer):
         self.eye_input = self.eye_state_model.get_inputs()[0].name
 
     @staticmethod
-    def _preprocess(image: np.ndarray, size: int = 60, eye_state: bool = False) -> np.ndarray:
+    def _preprocess(
+        input: str | np.ndarray, *, size: int = 60, eye_state: bool = False
+    ) -> np.ndarray:
+        image = image_from_path(input)
         # Area resampling averages the crop when shrinking to the model's input size.
         interpolation = cv2.INTER_AREA if image.shape[0] > size else cv2.INTER_CUBIC
         resized = cv2.resize(image, (size, size), interpolation=interpolation)
@@ -95,7 +109,9 @@ class GazeDetector(Inferencer):
         return cv2.warpAffine(image, rot, (w, h), borderMode=cv2.BORDER_REPLICATE)
 
     @staticmethod
-    def _postprocess(output: np.ndarray, roll: float) -> tuple[np.ndarray, np.ndarray, float] | None:
+    def _decode_gaze(
+        output: np.ndarray, roll: float
+    ) -> tuple[np.ndarray, np.ndarray, float] | None:
         vector = np.asarray(output, dtype=np.float32).reshape(3).copy()
         magnitude = float(np.linalg.norm(vector))
         if not np.isfinite(magnitude) or magnitude <= 1e-12:
@@ -105,13 +121,11 @@ class GazeDetector(Inferencer):
         c, s = cos(radians(roll)), sin(radians(roll))
         vector = np.array([x * c + y * s, -x * s + y * c, _CAMERA_Z_SIGN * z], np.float32)
         x, y, z = vector
-        angles = np.array(
-            [degrees(atan2(x, z)), degrees(atan2(y, hypot(x, z)))], dtype=np.float32
-        )
+        angles = np.array([degrees(atan2(x, z)), degrees(atan2(y, hypot(x, z)))], dtype=np.float32)
         return vector, angles, degrees(atan2(hypot(x, y), z))
 
-    def __call__(self, image: str | np.ndarray) -> GazeResult:
-        image = image_from_path(image)
+    def __call__(self, input: str | np.ndarray) -> GazeResult:
+        image = image_from_path(input)
         if image.ndim != 3 or image.shape[2] != 3 or not image.size or image.dtype != np.uint8:
             raise ValueError("Expected a non-empty uint8 BGR image with shape (H, W, 3).")
         faces = self.face_detector(image)
@@ -123,11 +137,19 @@ class GazeDetector(Inferencer):
             return np.full((count, *shape), np.nan, dtype=np.float32)
 
         result = GazeResult(
-            original_img=image, boxes=boxes, scores=faces.scores,
-            eye_centers=missing(2, 2), eye_open_scores=missing(2), head_pose_deg=missing(3),
-            gaze_vectors=missing(3), gaze_angles_deg=missing(2), camera_angle_deg=missing(),
-            valid=np.zeros(count, dtype=bool), looking_at_camera=np.zeros(count, dtype=bool),
+            original_img=image,
+            boxes=boxes,
+            scores=faces.scores,
+            eye_centers=missing(2, 2),
+            eye_open_scores=missing(2),
+            head_pose_deg=missing(3),
+            gaze_vectors=missing(3),
+            gaze_angles_deg=missing(2),
+            camera_angle_deg=missing(),
+            valid=np.zeros(count, dtype=bool),
+            looking_at_camera=np.zeros(count, dtype=bool),
         )
+        predictions = []
         for i, ((x1, y1, x2, y2), original_box) in enumerate(zip(boxes, faces.boxes)):
             if x2 - x1 < 2 or y2 - y1 < 2:
                 continue
@@ -139,10 +161,15 @@ class GazeDetector(Inferencer):
             if face is None:
                 continue
             face_tensor = self._preprocess(face)
-            pose = np.array([
-                np.asarray(angle).item()
-                for angle in self.head_pose_model.run(_POSE_OUTPUTS, {self.head_input: face_tensor})
-            ], np.float32)
+            pose = np.array(
+                [
+                    np.asarray(angle).item()
+                    for angle in self.head_pose_model.run(
+                        _POSE_OUTPUTS, {self.head_input: face_tensor}
+                    )
+                ],
+                np.float32,
+            )
             result.head_pose_deg[i] = pose
             if not np.isfinite(pose).all():
                 continue
@@ -159,9 +186,9 @@ class GazeDetector(Inferencer):
                 eye = self._square(image, eye_center, eye_side) if eye_side <= side else None
                 if eye is not None:
                     eye = self._rotate(eye, float(pose[2]))
-                    state = self.eye_state_model.run(None, {
-                        self.eye_input: self._preprocess(eye, 32, eye_state=True)
-                    })[0]
+                    state = self.eye_state_model.run(
+                        None, {self.eye_input: self._preprocess(eye, size=32, eye_state=True)}
+                    )[0]
                     result.eye_open_scores[i, j] = np.asarray(state).reshape(2)[_OPEN_CLASS]
                 eye_images.append(eye)
             left, right = eye_images
@@ -169,12 +196,22 @@ class GazeDetector(Inferencer):
                 continue
             aligned_pose = pose[None].copy()
             aligned_pose[0, 2] = 0
-            (output,) = self.gaze_model.run(None, {
-                "left_eye_image": self._preprocess(left),
-                "right_eye_image": self._preprocess(right),
-                "head_pose_angles": aligned_pose,
-            })
-            gaze = self._postprocess(output, float(pose[2]))
+            (output,) = self.gaze_model.run(
+                None,
+                {
+                    "left_eye_image": self._preprocess(left),
+                    "right_eye_image": self._preprocess(right),
+                    "head_pose_angles": aligned_pose,
+                },
+            )
+            predictions.append((i, output, float(pose[2])))
+        return self._postprocess(predictions, result=result)
+
+    def _postprocess(
+        self, output: list[tuple[int, np.ndarray, float]], *, result: GazeResult
+    ) -> GazeResult:
+        for i, vector, roll in output:
+            gaze = self._decode_gaze(vector, roll)
             if gaze is not None:
                 vector, angles, camera_angle = gaze
                 result.gaze_vectors[i] = vector

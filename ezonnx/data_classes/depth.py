@@ -3,10 +3,10 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .result import Result
+from .result import ImageResult
 
 
-class DepthResult(Result):
+class DepthResult(ImageResult):
     """Result for relative monocular depth estimation.
 
     `inverse_depth` is a float32 (H, W) map at the original image resolution.
@@ -21,14 +21,16 @@ class DepthResult(Result):
     def from_prediction(cls, original_img: np.ndarray, prediction: np.ndarray) -> DepthResult:
         """Remove singleton batch/channel axes and resize the inverse-depth map."""
         prediction = np.asarray(prediction, dtype=np.float32)
-        if prediction.ndim not in (2, 3, 4) or any(
-            axis != 1 for axis in prediction.shape[:-2]
-        ):
-            raise ValueError("Expected inverse depth with shape (H, W), (1, H, W), or (1, 1, H, W).")
+        if prediction.ndim not in (2, 3, 4) or any(axis != 1 for axis in prediction.shape[:-2]):
+            raise ValueError(
+                "Expected inverse depth with shape (H, W), (1, H, W), or (1, 1, H, W)."
+            )
         inverse_depth = prediction.reshape(prediction.shape[-2:])
         height, width = original_img.shape[:2]
         if inverse_depth.shape != (height, width):
-            inverse_depth = cv2.resize(inverse_depth, (width, height), interpolation=cv2.INTER_LINEAR)
+            inverse_depth = cv2.resize(
+                inverse_depth, (width, height), interpolation=cv2.INTER_LINEAR
+            )
         return cls(original_img=original_img, inverse_depth=inverse_depth)
 
     @property

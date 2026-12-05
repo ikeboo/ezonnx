@@ -27,24 +27,24 @@ class ZipDepth(Inferencer):
     ) -> None:
         if not isinstance(size, int) or size < _STRIDE or size % _STRIDE:
             raise ValueError("size must be a positive integer multiple of 32.")
-        if identifier is not None:
-            self._check_backbone(identifier, ["default"])
-
         self.size = size
         if onnx_path is None:
+            identifier = "default" if identifier is None else identifier
+            self._check_identifier(identifier, ("default",))
             self.sess = self._download_and_compile(_HF_REPO, _HF_FILENAME, cuda=cuda)
         else:
             self.sess = self._compile_from_path(onnx_path, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
 
-    def __call__(self, image: str | np.ndarray) -> DepthResult:
+    def __call__(self, input: str | np.ndarray) -> DepthResult:
         """Run inference on a file path or an OpenCV BGR image."""
-        image = image_from_path(image)
+        image = image_from_path(input)
         tensor = self._preprocess(image)
         (output,) = self.sess.run(["predicted_depth"], {self.input_name: tensor})
-        return self._postprocess(output, image)
+        return self._postprocess(output, original_img=image)
 
-    def _preprocess(self, image: np.ndarray) -> np.ndarray:
+    def _preprocess(self, input: str | np.ndarray) -> np.ndarray:
+        image = image_from_path(input)
         if image.ndim != 3 or image.shape[2] != 3 or not image.size:
             raise ValueError("Expected a non-empty BGR image with shape (H, W, 3).")
         height, width = image.shape[:2]
@@ -55,5 +55,5 @@ class ZipDepth(Inferencer):
         tensor = standard_preprocess(image, (input_width, input_height), standardize=False)
         return np.ascontiguousarray(tensor)
 
-    def _postprocess(self, output: np.ndarray, image: np.ndarray) -> DepthResult:
-        return DepthResult.from_prediction(image, output)
+    def _postprocess(self, output: np.ndarray, *, original_img: np.ndarray) -> DepthResult:
+        return DepthResult.from_prediction(original_img, output)

@@ -9,7 +9,7 @@ from ezonnx import DepthAnythingV2, DepthResult, ZipDepth
 
 @pytest.mark.parametrize(
     ("model_cls", "args", "output_shape"),
-    [(DepthAnythingV2, ("small",), (1, 2, 3)), (ZipDepth, (), (1, 1, 2, 3))],
+    [(DepthAnythingV2, (), (1, 2, 3)), (ZipDepth, (), (1, 1, 2, 3))],
 )
 def test_depth_models_return_the_same_result(monkeypatch, model_cls, args, output_shape):
     native = np.array([[4, 5, 6], [8, 9, 10]], dtype=np.float32)
