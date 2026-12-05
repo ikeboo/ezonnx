@@ -30,7 +30,7 @@ print(res.class_token, res.patch_tokens)
 | Person pose estimation | DWPose (whole body)<br>RTMPose (17 keypoints and whole body)<br>ViTPose+ (17 keypoints)<br>RTMO (multi-person pose estimation)<br>RTMW (whole body)<br>MotionBERT 3D (3D pose estimation) | [Object detection](examples/object_detection.ipynb) |
 | Face recognition | YuNet (face and landmark detection) | [Face recognition](examples/face_recognition.ipynb) |
 | Gaze estimation | GazeDetector (Open Model Zoo, Qualcomm EyeGaze, or PINTO) | [Gaze estimation](examples/gaze_estimation.ipynb) |
-| Depth estimation | DepthAnythingV2<br>ZipDepth (FP32) | [Image processing](examples/image_processing.ipynb) |
+| Depth estimation | DepthAnythingV2<br>ZipDepth (FP32)<br>MoGe-3 (ViT-L) | [Image processing](examples/image_processing.ipynb) |
 | Background removal | RMBG1.4<br>ORMBG | [Image processing](examples/image_processing.ipynb) |
 | Image inpainting | LaMa | [Image processing](examples/image_processing.ipynb) |
 | Optical flow | NeuFlowV2 | [Image processing](examples/image_processing.ipynb) |

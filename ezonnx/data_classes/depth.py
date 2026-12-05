@@ -45,3 +45,32 @@ class DepthResult(ImageResult):
     def _visualize(self) -> np.ndarray:
         gray = np.rint(self.normalized_inverse_depth * 255).astype(np.uint8)
         return cv2.applyColorMap(gray, cv2.COLORMAP_PLASMA)
+
+
+class MoGe3Result(DepthResult):
+    """Metric geometry from MoGe-3, aligned to the original image.
+
+    Depth and camera-space points are in meters; invalid entries are +inf.
+    Invalid normals and inverse depth are zero. Intrinsics are normalized to
+    the image dimensions: multiply row 0 by width and row 1 by height to
+    obtain pixel-space intrinsics.
+    """
+
+    depth: np.ndarray
+    points: np.ndarray
+    normals: np.ndarray
+    mask: np.ndarray
+    intrinsics: np.ndarray
+
+    @property
+    def normalized_inverse_depth(self) -> np.ndarray:
+        output = np.zeros_like(self.inverse_depth)
+        valid = self.inverse_depth[self.mask]
+        if valid.size and valid.max() > valid.min():
+            output[self.mask] = (valid - valid.min()) / (valid.max() - valid.min())
+        return output
+
+    def _visualize(self) -> np.ndarray:
+        image = super()._visualize()
+        image[~self.mask] = 0
+        return image
