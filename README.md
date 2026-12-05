@@ -19,52 +19,25 @@ print(res.class_token, res.patch_tokens)
 ```
 
 ## 📦 Models & Sample Notebooks
-- [OCR](examples/ocr.ipynb)
-    - PPOCRv5
-- [Image classification](examples/image_classification.ipynb)  
-    - ImageClassifier(ConvNeXt,ViT,EfficientNetV2,CoAtNet and others.)
-    - SigLIP2  (zero-shot classification)
-- [Object detection](examples/object_detection.ipynb)
-    - YOLO26, YOLO11, YOLOv8
-    - YOLO-OBB (v8,11)
-    - RF-DETR
-    - D-FINE
-    - RTMDet (Person detection)
-- [Segmentation](examples/segmentation.ipynb)
-    - SAM2.1
-    - EdgeTAM (SAM2 for mobile)
-    - YOLOv8-seg,YOLO11-seg,YOLO26-seg
-    - RF-DETR Seg
-- [Feature extraction](examples/feature_extraction.ipynb)
-    - DINOv2, DINOv3
-    - SigLIP2
-- [Person pose estimation](examples/object_detection.ipynb)
-    - DWPose (whole body)
-    - RTMPose (17pts and whole body)
-    - ViTPose+ (17pt)
-    - RTMO (multi person pose estimation)
-    - RTMW (whole body)
-    - MotionBERT 3d (3d pose estimation)
-- [Face recognition](examples/face_recognition.ipynb)
-    - YuNet (face and landmark detection)
-- [Gaze estimation](examples/gaze_estimation.ipynb)
-    - GazeDetector (YuNet + Open Model Zoo)
-- [Depth estimation](examples/image_processing.ipynb)
-    - DepthAnythingV2
-    - [ZipDepth (FP32)](examples/image_processing.ipynb)
-- [Background removal](examples/image_processing.ipynb)
-    - RMBG1.4
-    - ORMBG
-- [Image inpainting](examples/image_processing.ipynb)
-    - LaMa
-- [Optical flow](examples/image_processing.ipynb)
-    - NeuFlowV2
-- [Super resolution](examples/image_processing.ipynb)
-    - Real-ESRGAN
-- [Image matching](examples/image_matching.ipynb)
-    - ALIKED LightGlue
-- [Point Cloud Registration](examples/point_cloud_registration.ipynb)
-    - RAP
+
+| Task | Models | Sample notebook |
+| --- | --- | --- |
+| OCR | PPOCRv5 | [OCR](examples/ocr.ipynb) |
+| Image classification | ImageClassifier (ConvNeXt, ViT, EfficientNetV2, CoAtNet, and others)<br>SigLIP2 (zero-shot classification) | [Image classification](examples/image_classification.ipynb) |
+| Object detection | YOLO26<br>YOLO11<br>YOLOv8<br>YOLO-OBB (v8, v11)<br>RF-DETR<br>D-FINE<br>RTMDet (person detection) | [Object detection](examples/object_detection.ipynb) |
+| Segmentation | SAM2.1<br>EdgeTAM (SAM2 for mobile)<br>YOLOv8-seg<br>YOLO11-seg<br>YOLO26-seg<br>RF-DETR Seg | [Segmentation](examples/segmentation.ipynb) |
+| Feature extraction | DINOv2<br>DINOv3<br>SigLIP2 | [Feature extraction](examples/feature_extraction.ipynb) |
+| Person pose estimation | DWPose (whole body)<br>RTMPose (17 keypoints and whole body)<br>ViTPose+ (17 keypoints)<br>RTMO (multi-person pose estimation)<br>RTMW (whole body)<br>MotionBERT 3D (3D pose estimation) | [Object detection](examples/object_detection.ipynb) |
+| Face recognition | YuNet (face and landmark detection) | [Face recognition](examples/face_recognition.ipynb) |
+| Gaze estimation | GazeDetector (YuNet + Open Model Zoo) | [Gaze estimation](examples/gaze_estimation.ipynb) |
+| Depth estimation | DepthAnythingV2<br>ZipDepth (FP32) | [Image processing](examples/image_processing.ipynb) |
+| Background removal | RMBG1.4<br>ORMBG | [Image processing](examples/image_processing.ipynb) |
+| Image inpainting | LaMa | [Image processing](examples/image_processing.ipynb) |
+| Optical flow | NeuFlowV2 | [Image processing](examples/image_processing.ipynb) |
+| Super resolution | Real-ESRGAN | [Image processing](examples/image_processing.ipynb) |
+| Image matching | ALIKED LightGlue | [Image matching](examples/image_matching.ipynb) |
+| Point cloud registration | RAP | [Point cloud registration](examples/point_cloud_registration.ipynb) |
+
 ---
 
 ## 🛠️ Setup
@@ -82,44 +55,6 @@ weights, the first constructor argument is the variant `identifier`.
 Use `onnx_path` for a local model and role-specific paths for a local bundle.
 
 ```python
-from ezonnx import DINOv3, SAM2, YOLO
-
-features = DINOv3("vits16", size=768)("examples/images/cat.jpg")
-
-detector = YOLO(onnx_path="weights/detector.onnx", conf_thresh=0.25)
-detections = detector(input="examples/images/surf.jpg")
-print(detections.boxes, detections.labels, detections.scores)
-
-segmenter = SAM2(
-    encoder_onnx_path="weights/encoder.onnx",
-    decoder_onnx_path="weights/decoder.onnx",
-)
-segmentation = segmenter("examples/images/cat.jpg", box=(30, 40, 250, 250))
-print(segmentation.masks.shape, segmentation.object_ids)
-```
-
-Additional inference inputs are keyword-only. Use `target=` for image pairs,
-`mask=` for inpainting, `texts=` for zero-shot classification, and `boxes=`
-to supply person boxes to a top-down pose model. For a fully local OCR bundle,
-pass `det_onnx_path`, `rec_onnx_path`, `cls_onnx_path`, and `dict_path`.
-A local SigLIP2 bundle uses `vision_onnx_path`, `text_onnx_path`, and a
-`tokenizer_path` directory. Supply `size=` for a dynamic local vision graph.
-
-Every inferencer returns a `Result`. Image visualizations use BGR, and
-`visualize_images` accepts them directly. Detection labels are integer class
-IDs. Axis-aligned boxes use `(x1, y1, x2, y2)` in original-image pixels.
-Pose results expose `keypoints` and `keypoint_scores`. Classification exposes
-`class_id`, `score`, and `logits`. Image processing exposes `processed_img`,
-with a `mask` when available. Optical flow reports displacement from the input
-to the target in original-image pixels.
-
-Published variants that differ by fixed input size include that size in the
-identifier, for example `RealESRGAN("x4plus-128")` and
-`ALIKED("16rot-top1k-640")`. Use `MotionBERT3D("27")` for the 27-frame weights.
-For local ONNX files with external tensor data, keep the companion files at
-the relative paths referenced by the ONNX graph.
-
-```python
 from ezonnx import DINOv2, DINOv3, visualize_images
 
 image = "examples/images/cat.jpg"
@@ -132,33 +67,6 @@ visualize_images(
 )
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
-
-GazeDetector estimates per-face gaze and an approximate camera-facing flag:
-
-```python
-from ezonnx import GazeDetector
-
-result = GazeDetector(camera_angle_threshold_deg=15)("examples/images/face.jpg")
-print(result.gaze_vectors, result.looking_at_camera)
-```
-
-`GazeResult.valid` is false for closed, missing, or unusable eyes. The
-camera-facing flag uses a configurable angular tolerance, not a calibrated
-confidence score. The four auxiliary weights are available from
-[bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
-ZipDepth and DepthAnythingV2 both return a `DepthResult` with relative inverse depth at the original image resolution:
-
-```python
-from ezonnx import ZipDepth
-
-model = ZipDepth(size=384)  # or ZipDepth(onnx_path="zipdepth_default.onnx")
-result = model("examples/images/office.jpg")
-print(result.inverse_depth.shape)  # Original image height and width; larger means nearer
-# result.normalized_inverse_depth: per-image normalized float map [0, 1]
-# result.visualized_img: uint8 BGR visualization with the Plasma colormap
-```
-
-The default FP32 weights are fetched from [bukuroo/ZipDepth-ONNX](https://huggingface.co/bukuroo/ZipDepth-ONNX). This is a mirror of [Jens Duttke’s FP32 export](https://huggingface.co/Jens-Duttke/ZipDepth-ONNX).
 
 Find more notebook samples in the [examples/](examples/) folder.
 
