@@ -30,14 +30,22 @@ class PPOCR(Inferencer):
             self._check_identifier(identifier, ("v5-server", "v5-mobile"))
         version = identifier.split("-")[0]
 
-        def load(onnx_path, filename):
+        def load(role, onnx_path, variant):
             if onnx_path is not None:
-                return self._compile_from_path(onnx_path, device=device, cuda=cuda)
-            return self._download_and_compile(repo_id, filename, device=device, cuda=cuda)
+                return self._compile_from_path(
+                    onnx_path, device=device, cuda=cuda, submodel_name=role
+                )
+            return self._download_and_compile(
+                repo_id,
+                f"ppocr_{variant}_{role}.onnx",
+                device=device,
+                cuda=cuda,
+                submodel_name=role,
+            )
 
-        self.sess_det = load(det_onnx_path, f"ppocr_{identifier}_det.onnx")
-        self.sess_rec = load(rec_onnx_path, f"ppocr_{identifier}_rec.onnx")
-        self.sess_cls = load(cls_onnx_path, f"ppocr_{version}_cls.onnx")
+        self.sess_det = load("det", det_onnx_path, identifier)
+        self.sess_rec = load("rec", rec_onnx_path, identifier)
+        self.sess_cls = load("cls", cls_onnx_path, version)
         if dict_path is None:
             dict_path = get_weights(repo_id, f"ppocr{version}_dict.txt")
         self.conf_thresh = conf_thresh

@@ -51,7 +51,9 @@ class SigLIP2(Inferencer):
 
         def load(role, onnx_path):
             if onnx_path is not None:
-                return self._compile_from_path(onnx_path, device=device, cuda=cuda)
+                return self._compile_from_path(
+                    onnx_path, device=device, cuda=cuda, submodel_name=role
+                )
             if use_published:
                 has_data = (
                     not identifier.startswith("base-")
@@ -62,10 +64,17 @@ class SigLIP2(Inferencer):
                     repo_id,
                     f"{identifier}/siglip2_{identifier}_{role}.onnx",
                     data=f"{identifier}/{role}_model.onnx_data" if has_data else False,
-                    device=device, cuda=cuda,
+                    device=device,
+                    cuda=cuda,
+                    submodel_name=role,
                 )
             return self._download_and_compile(
-                repo_id, f"onnx/{role}_model.onnx", quantize, device=device, cuda=cuda
+                repo_id,
+                f"onnx/{role}_model.onnx",
+                quantize,
+                device=device,
+                cuda=cuda,
+                submodel_name=role,
             )
 
         self.vision_sess = load("vision", vision_onnx_path)

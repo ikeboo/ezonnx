@@ -16,7 +16,6 @@ _LOGGER = logging.getLogger(__name__)
 _WEBGPU_LOCK = Lock()
 _webgpu_registered = False
 _CPU_PROVIDER = "CPUExecutionProvider"
-_WEBGPU_FALLBACK_MESSAGE = "Falling back to CPU because WebGPU is unavailable."
 
 
 def _webgpu_verbose() -> bool:
@@ -38,11 +37,13 @@ class _WebGPUSession:
         session: ort.InferenceSession,
         make_cpu_session: Callable[[], ort.InferenceSession],
         *,
+        fallback_message: str,
         verbose: bool,
     ) -> None:
         self._session = session
         self._make_cpu_session: Callable[[], ort.InferenceSession] | None = make_cpu_session
         self._fallback_lock = Lock()
+        self._fallback_message = fallback_message
         self._verbose = verbose
 
     def __getattr__(self, name: str) -> Any:
@@ -62,7 +63,7 @@ class _WebGPUSession:
                 outputs = cpu_session.run(*args, **kwargs)
                 self._session = cpu_session
                 self._make_cpu_session = None
-                _LOGGER.warning(_WEBGPU_FALLBACK_MESSAGE, exc_info=self._verbose)
+                _LOGGER.warning(self._fallback_message, exc_info=self._verbose)
                 return outputs
 
 
@@ -91,14 +92,25 @@ class Inferencer(ABC):
             return ["CUDAExecutionProvider", _CPU_PROVIDER]
         return [_CPU_PROVIDER]
 
-    @staticmethod
+    @classmethod
     def _try_webgpu_session(
+        cls,
         model: str | Path | Callable[[], str | bytes],
         *,
         make_session_options: Callable[[], ort.SessionOptions] | None = None,
+        submodel_name: str | None = None,
     ) -> _WebGPUSession | None:
         global _webgpu_registered
 
+        label = cls.__name__
+        model_detail = ""
+        if submodel_name:
+            label = f"{label}>{submodel_name}"
+        elif not callable(model):
+            model_detail = f" ({Path(model).name})"
+        fallback_message = (
+            f"{label}: Falling back to CPU because WebGPU is unavailable{model_detail}."
+        )
         verbose = _webgpu_verbose()
         try:
             import onnxruntime_ep_webgpu as webgpu_ep
@@ -130,7 +142,7 @@ class Inferencer(ABC):
             if ep_name not in session.get_providers():
                 raise RuntimeError("the session did not enable the WebGPU provider")
         except Exception:
-            _LOGGER.warning(_WEBGPU_FALLBACK_MESSAGE, exc_info=verbose)
+            _LOGGER.warning(fallback_message, exc_info=verbose)
             return None
 
         def make_cpu_session() -> ort.InferenceSession:
@@ -141,7 +153,9 @@ class Inferencer(ABC):
                 enable_fallback=False,
             )
 
-        return _WebGPUSession(session, make_cpu_session, verbose=verbose)
+        return _WebGPUSession(
+            session, make_cpu_session, fallback_message=fallback_message, verbose=verbose
+        )
 
     def _compile_from_path(
         self,
@@ -150,10 +164,15 @@ class Inferencer(ABC):
         device: str = "cpu",
         cuda: bool | None = None,
         make_session_options: Callable[[], ort.SessionOptions] | None = None,
+        submodel_name: str | None = None,
     ) -> ort.InferenceSession | _WebGPUSession:
         self._check_device(device)
         if device == "webgpu":
-            session = self._try_webgpu_session(onnx_path, make_session_options=make_session_options)
+            session = self._try_webgpu_session(
+                onnx_path,
+                make_session_options=make_session_options,
+                submodel_name=submodel_name,
+            )
             if session is not None:
                 return session
 
@@ -178,6 +197,7 @@ class Inferencer(ABC):
         *,
         device: str = "cpu",
         cuda: bool | None = None,
+        submodel_name: str | None = None,
     ) -> ort.InferenceSession | _WebGPUSession:
         self._check_device(device)
         if quantize is not None:
@@ -185,7 +205,9 @@ class Inferencer(ABC):
         onnx_path = get_weights(repo_id, filename)
         if data:
             get_weights(repo_id, data if isinstance(data, str) else f"{filename}_data")
-        return self._compile_from_path(onnx_path, device=device, cuda=cuda)
+        return self._compile_from_path(
+            onnx_path, device=device, cuda=cuda, submodel_name=submodel_name
+        )
 
     @abstractmethod
     def __call__(self, input: Any, **kwargs: Any) -> Result:

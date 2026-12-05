@@ -82,7 +82,11 @@ class GazeDetector(Inferencer):
         def load(role: str, path: str | None):
             path = path if path is not None else get_weights(HF_REPO_ID, HF_FILENAMES[role])
             return self._compile_from_path(
-                path, device=device, cuda=cuda, make_session_options=make_session_options
+                path,
+                device=device,
+                cuda=cuda,
+                make_session_options=make_session_options,
+                submodel_name=role,
             )
 
         if gaze_onnx_path is None:

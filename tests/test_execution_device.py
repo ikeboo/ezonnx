@@ -4,8 +4,9 @@ from types import SimpleNamespace
 import pytest
 from onnxruntime.capi.onnxruntime_pybind11_state import EPFail
 
-from ezonnx import ZipDepth
+from ezonnx import GazeDetector, ZipDepth
 from ezonnx.core import inferencer
+from ezonnx.models import gazedetector
 
 CPU = "CPUExecutionProvider"
 WEBGPU = "WebGpuExecutionProvider"
@@ -80,7 +81,9 @@ def test_webgpu_initialization_falls_back_to_clean_cpu_options(
     gpu_attempt = [] if failure == "no_gpu" else [("model.onnx", (gpu,), 1, None)]
     assert calls == gpu_attempt + [("model.onnx", (), 1, [CPU])]
     assert registers == ["plugin"]
-    assert caplog.messages == ["Falling back to CPU because WebGPU is unavailable."]
+    assert caplog.messages == [
+        "ZipDepth: Falling back to CPU because WebGPU is unavailable (model.onnx)."
+    ]
     assert not caplog.records[0].exc_info
 
 
@@ -119,6 +122,35 @@ def test_inference_retries_on_cpu_with_plugin_registered_once(
         ("first.onnx", (), [CPU]),
     ]
     assert registers == ["plugin"]
-    assert caplog.messages == ["Falling back to CPU because WebGPU is unavailable."]
+    assert caplog.messages == [
+        "ZipDepth: Falling back to CPU because WebGPU is unavailable (first.onnx)."
+    ]
     assert ("WebGPU device was lost" in caplog.text) == verbose
     assert bool(caplog.records[0].exc_info) == verbose
+
+
+def test_gaze_fallback_identifies_the_submodel(monkeypatch, webgpu, caplog):
+    def create_session(path, *, sess_options, providers=None, **kwargs):
+        if sess_options.devices and path == "custom.onnx":
+            raise RuntimeError("head pose could not initialize")
+        return SimpleNamespace(
+            get_providers=lambda: [WEBGPU, CPU] if sess_options.devices else providers,
+            get_inputs=lambda: [SimpleNamespace(name="input")],
+        )
+
+    monkeypatch.setattr(gazedetector, "YuNet", lambda **kwargs: None)
+    monkeypatch.setattr(inferencer.ort, "InferenceSession", create_session)
+    model = GazeDetector(
+        gaze_onnx_path="gaze.onnx",
+        head_pose_onnx_path="custom.onnx",
+        landmarks_onnx_path="landmarks.onnx",
+        eye_state_onnx_path="eye-state.onnx",
+        device="webgpu",
+    )
+
+    assert model.head_pose_model.get_providers() == [CPU]
+    for session in (model.gaze_model, model.landmarks_model, model.eye_state_model):
+        assert session.get_providers() == [WEBGPU, CPU]
+    assert caplog.messages == [
+        "GazeDetector>head-pose: Falling back to CPU because WebGPU is unavailable."
+    ]
