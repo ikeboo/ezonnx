@@ -37,6 +37,7 @@ print(res.class_token, res.patch_tokens)
 | Super resolution | Real-ESRGAN | [Image processing](examples/image_processing.ipynb) |
 | Image matching | ALIKED LightGlue | [Image matching](examples/image_matching.ipynb) |
 | Point cloud registration | RAP | [Point cloud registration](examples/point_cloud_registration.ipynb) |
+| Multi-view 3D reconstruction | ABot-Recon ([non-commercial weights](https://huggingface.co/bukuroo/ABot-Recon-ONNX)) | [3D reconstruction](examples/reconstruction_3d.ipynb) |
 
 ---
 

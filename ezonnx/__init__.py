@@ -35,6 +35,7 @@ from ezonnx.models.motionbert import MotionBERT3D
 # others
 from ezonnx.models.depthanythingv2 import DepthAnythingV2
 from ezonnx.models.zipdepth import ZipDepth
+from ezonnx.models.abot_recon import ABotRecon
 from ezonnx.models.moge3 import MoGe3
 from ezonnx.models.lama import LaMa
 from ezonnx.models.neuflowv2 import NeuFlowV2
@@ -54,6 +55,7 @@ from ezonnx.core.downloader import get_weights
 from ezonnx.core.inferencer import Inferencer
 from ezonnx.data_classes.classification import ClassificationResult
 from ezonnx.data_classes.depth import DepthResult, MoGe3Result
+from ezonnx.data_classes.reconstruction import ReconstructionResult
 from ezonnx.data_classes.feature_extraction import FeatureExtractionResult
 from ezonnx.data_classes.gaze import GazeResult
 from ezonnx.data_classes.image_matching import ImageMatchingResult

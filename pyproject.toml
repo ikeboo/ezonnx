@@ -20,6 +20,7 @@ dependencies = [
     "onnx>=1.18.0",
     "onnxruntime>=1.22.1",
     "opencv-python",
+    "Pillow>=9.1",
     "open3d",
     "huggingface-hub",
     "pydantic",
