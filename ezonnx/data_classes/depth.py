@@ -50,17 +50,49 @@ class DepthResult(ImageResult):
 class MoGe3Result(DepthResult):
     """Metric geometry from MoGe-3, aligned to the original image.
 
-    Depth and camera-space points are in meters; invalid entries are +inf.
+    `depth` (H, W) and `point_map` (H, W, 3) contain metric depth and
+    camera-space XYZ coordinates. Invalid entries are +inf.
+    `points` (N, 3) contains the valid points with Y and Z reversed for
+    visualization. `colors` (N, 3) contains the corresponding uint8 BGR pixels.
     Invalid normals and inverse depth are zero. Intrinsics are normalized to
     the image dimensions: multiply row 0 by width and row 1 by height to
     obtain pixel-space intrinsics.
     """
 
     depth: np.ndarray
+    point_map: np.ndarray
     points: np.ndarray
+    colors: np.ndarray
     normals: np.ndarray
     mask: np.ndarray
     intrinsics: np.ndarray
+
+    @classmethod
+    def from_geometry(
+        cls,
+        *,
+        original_img: np.ndarray,
+        depth: np.ndarray,
+        inverse_depth: np.ndarray,
+        point_map: np.ndarray,
+        normals: np.ndarray,
+        mask: np.ndarray,
+        intrinsics: np.ndarray,
+    ) -> MoGe3Result:
+        """Store image-aligned geometry and prepare the colored point cloud."""
+        points = point_map[mask]
+        points[:, 1:] *= -1
+        return cls(
+            original_img=original_img,
+            depth=depth,
+            inverse_depth=inverse_depth,
+            point_map=point_map,
+            points=points,
+            colors=original_img[mask],
+            normals=normals,
+            mask=mask,
+            intrinsics=intrinsics,
+        )
 
     @property
     def normalized_inverse_depth(self) -> np.ndarray:

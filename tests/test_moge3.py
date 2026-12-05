@@ -17,10 +17,12 @@ def test_dynamic_grid_and_refinement(monkeypatch):
         assert feed["aspect_ratio"].item() == 1.5
         stages.append((width, height))
         h, w = height // 14, width // 14
+        logits = np.ones((1, 1, 16 * h, 16 * w), np.float32)
+        logits[..., :8] = -1
         return (
             np.zeros((1, 4, h, w), np.float32),
             np.zeros((1, 3, 16 * h, 16 * w), np.float32),
-            np.ones((1, 1, 16 * h, 16 * w), np.float32),
+            logits,
             np.ones((1, 3, 16 * h, 16 * w), np.float32),
             np.array([2.], dtype=np.float32),
         )
@@ -40,6 +42,7 @@ def test_dynamic_grid_and_refinement(monkeypatch):
     monkeypatch.setattr(MoGe3, "_download_and_compile", load)
     model = MoGe3()
     image = np.full((20, 30, 3), [63, 0, 191], np.uint8)
+    image[10:] = [17, 127, 231]
     coarse = model(image, iteration=0, size=(31, 45))
     assert model._refiner is None
     fine = model(image, iteration=2, size=(42, 28))
@@ -48,9 +51,17 @@ def test_dynamic_grid_and_refinement(monkeypatch):
     np.testing.assert_allclose(seen[1][:, 2], 0.125)
     assert isinstance(fine, DepthResult)
     assert fine.depth.shape == coarse.depth.shape == image.shape[:2]
-    np.testing.assert_allclose(fine.depth, 2 * np.exp(.25), atol=1e-6)
-    np.testing.assert_allclose(fine.depth * fine.inverse_depth, 1)
+    valid_depth = fine.depth[fine.mask]
+    np.testing.assert_allclose(valid_depth, 2 * np.exp(.25), atol=1e-6)
+    np.testing.assert_allclose(valid_depth * fine.inverse_depth[fine.mask], 1)
     assert fine.visualized_img.shape == image.shape
+    assert fine.point_map.shape == image.shape
+    assert not fine.mask.all()
+    assert np.isposinf(fine.point_map[~fine.mask]).all()
+    np.testing.assert_array_equal(fine.point_map[..., 2], fine.depth)
+    np.testing.assert_array_equal(fine.points, fine.point_map[fine.mask] * [1, -1, -1])
+    np.testing.assert_array_equal(fine.colors, image[fine.mask])
+    assert fine.colors.dtype == np.uint8
     for bad in (-1, True, 1.5):
         with pytest.raises(ValueError, match="iteration"):
             model(image, iteration=bad)

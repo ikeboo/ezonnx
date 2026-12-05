@@ -93,8 +93,15 @@ class MoGe3(Inferencer):
 
     def _postprocess(self, output: tuple, *, original_img: np.ndarray) -> MoGe3Result:
         height, width = original_img.shape[:2]
-        depth, inverse, points, normals, mask, intrinsics = restore_geometry(
+        depth, inverse, point_map, normals, mask, intrinsics = restore_geometry(
             *output, (width, height)
         )
-        return MoGe3Result(original_img=original_img, depth=depth, inverse_depth=inverse,
-                           points=points, normals=normals, mask=mask, intrinsics=intrinsics)
+        return MoGe3Result.from_geometry(
+            original_img=original_img,
+            depth=depth,
+            inverse_depth=inverse,
+            point_map=point_map,
+            normals=normals,
+            mask=mask,
+            intrinsics=intrinsics,
+        )

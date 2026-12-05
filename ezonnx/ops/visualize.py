@@ -1,4 +1,5 @@
 from importlib import import_module
+from math import cos, isfinite, radians, sin
 from typing import List, Union
 
 from IPython.display import clear_output
@@ -44,6 +45,8 @@ def visualize_images(titles:Union[List[str],str],
 def visualize_point_clouds(
     titles: List[str],
     point_clouds: List[Union[List[Union[str, np.ndarray]], str, np.ndarray]],
+    colors: list[np.ndarray | list[np.ndarray | None] | None] | None = None,
+    y_rotation_deg: float = 0,
 ) -> None:
     """Visualize one or more point-cloud plots using the registered-point-cloud renderer.
 
@@ -52,11 +55,28 @@ def visualize_point_clouds(
         point_clouds (List[Union[List[Union[str, np.ndarray]], str, np.ndarray]]):
             Point clouds for each plot column. If an element is a list, its point clouds
             are rendered together in one plot with different colors.
+        colors: Optional (N, 3) uint8 BGR colors for each cloud, in point order.
+            Use a list of color arrays for a plot with multiple clouds. Use None
+            for plots or clouds that should use the default palette.
+        y_rotation_deg: Right-handed rotation in degrees about the vertical Y axis.
     """
     if len(titles) != len(point_clouds):
         raise ValueError("titles and point_clouds must have the same length.")
     if len(point_clouds) == 0:
         raise ValueError("point_clouds must contain at least one plot.")
+    if colors is not None and len(colors) != len(point_clouds):
+        raise ValueError("colors and point_clouds must have the same length.")
+    if not isfinite(y_rotation_deg):
+        raise ValueError("y_rotation_deg must be finite.")
+
+    rotation = None
+    if y_rotation_deg:
+        angle = radians(y_rotation_deg)
+        cosine, sine = cos(angle), sin(angle)
+        rotation = np.array(
+            [[cosine, 0, sine], [0, 1, 0], [-sine, 0, cosine]],
+            dtype=np.float32,
+        )
 
     try:
         o3d = import_module("open3d")
@@ -67,14 +87,23 @@ def visualize_point_clouds(
 
     rendered_images: List[np.ndarray] = []
 
-    for plot_clouds in point_clouds:
-        if isinstance(plot_clouds, list):
-            clouds_in_plot = plot_clouds
+    for index, plot_clouds in enumerate(point_clouds):
+        clouds_in_plot = plot_clouds if isinstance(plot_clouds, list) else [plot_clouds]
+        plot_colors = colors[index] if colors is not None else None
+        if plot_colors is None:
+            colors_in_plot = [None] * len(clouds_in_plot)
+        elif isinstance(plot_clouds, list) and isinstance(plot_colors, list):
+            colors_in_plot = plot_colors
+        elif isinstance(plot_clouds, list) or isinstance(plot_colors, list):
+            raise ValueError("Each colors entry must match the corresponding point_clouds entry.")
         else:
-            clouds_in_plot = [plot_clouds]
+            colors_in_plot = [plot_colors]
+        if len(colors_in_plot) != len(clouds_in_plot):
+            raise ValueError("Each plot must have one colors entry per point cloud.")
 
         loaded_clouds = []
-        for cloud in clouds_in_plot:
+        loaded_colors = []
+        for cloud, point_colors in zip(clouds_in_plot, colors_in_plot):
             if isinstance(cloud, str):
                 pcd = o3d.io.read_point_cloud(cloud)
                 points = np.asarray(pcd.points, dtype=np.float32)[:, :3]
@@ -89,7 +118,8 @@ def visualize_point_clouds(
             if points.size == 0:
                 continue
 
-            loaded_clouds.append(points)
+            loaded_clouds.append(points if rotation is None else points @ rotation.T)
+            loaded_colors.append(point_colors)
 
         if len(loaded_clouds) == 0:
             raise ValueError("Each plot in point_clouds must contain at least one valid point cloud.")
@@ -99,6 +129,7 @@ def visualize_point_clouds(
             original_point_clouds=loaded_clouds,
             point_clouds=loaded_clouds,
             transforms=np.stack(transforms),
+            point_colors=loaded_colors,
         ).visualized_img
         rendered_images.append(rendered)
 

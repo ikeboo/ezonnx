@@ -17,6 +17,7 @@ class PointCloudRegistrationResult(Result):
             point_clouds (list[np.ndarray]): Registered point clouds. The first point cloud is the fixed reference.
             transforms (np.ndarray): Rigid transformation matrices in shape (N, 4, 4).
                     The first transform corresponds to the fixed reference point cloud.
+            point_colors (list[np.ndarray | None] | None): Optional per-point uint8 BGR colors.
             image_size (Tuple[int, int]): Output image size as (width, height).
             point_size (int): Point size used for visualization.
             background_color (Tuple[int, int, int]): Background color in BGR.
@@ -25,6 +26,7 @@ class PointCloudRegistrationResult(Result):
     original_point_clouds: list[np.ndarray]
     point_clouds: list[np.ndarray]
     transforms: np.ndarray
+    point_colors: list[np.ndarray | None] | None = None
     image_size: Tuple[int, int] = (1024, 1024)
     point_size: int = 3
     background_color: Tuple[int, int, int] = (255, 255, 255)
@@ -82,6 +84,8 @@ class PointCloudRegistrationResult(Result):
             raise ValueError(
                 "original_point_clouds must be empty or have the same length as point_clouds."
             )
+        if self.point_colors is not None and len(self.point_colors) != len(self.point_clouds):
+            raise ValueError("point_colors and point_clouds must have the same length.")
         if self.image_size[0] <= 0 or self.image_size[1] <= 0:
             raise ValueError("image_size must contain positive integers.")
         if self.point_size <= 0:
@@ -103,17 +107,23 @@ class PointCloudRegistrationResult(Result):
                 continue
 
             color_bgr = np.asarray(self._PALETTE[idx % len(self._PALETTE)], dtype=np.uint8)
-            color_rgb = color_bgr[::-1].astype(np.float64) / 255.0
+            point_colors = self.point_colors[idx] if self.point_colors is not None else None
 
             pcd = o3d.geometry.PointCloud()
             pcd.points = o3d.utility.Vector3dVector(points.astype(np.float64))
-            pcd.paint_uniform_color(color_rgb.tolist())
+            if point_colors is None:
+                pcd.paint_uniform_color((color_bgr[::-1] / 255.0).tolist())
+            else:
+                if point_colors.shape != points.shape or point_colors.dtype != np.uint8:
+                    raise ValueError("Point colors must be a uint8 BGR array of shape (N, 3).")
+                pcd.colors = o3d.utility.Vector3dVector(point_colors[:, ::-1] / 255.0)
 
             point_clouds.append(
                 {
                     "points": points,
                     "geometry": pcd,
                     "color_bgr": color_bgr,
+                    "point_colors": point_colors,
                 }
             )
 
@@ -195,7 +205,6 @@ class PointCloudRegistrationResult(Result):
 
         for item in point_clouds:
             points = item["points"]
-            color = tuple(int(v) for v in item["color_bgr"].tolist())
             order = np.argsort(points[:, 2])
             xy_points = points[order, :2]
 
@@ -203,7 +212,11 @@ class PointCloudRegistrationResult(Result):
             py = np.round((xy_center[1] - xy_points[:, 1]) * scale + height / 2.0).astype(np.int32)
 
             valid = (px >= 0) & (px < width) & (py >= 0) & (py < height)
-            for x, y in zip(px[valid], py[valid]):
+            point_colors = item["point_colors"]
+            if point_colors is None:
+                point_colors = np.broadcast_to(item["color_bgr"], points.shape)
+            for x, y, bgr in zip(px[valid], py[valid], point_colors[order[valid]]):
+                color = tuple(bgr.tolist())
                 cv2.circle(canvas, (int(x), int(y)), radius, color, -1, lineType=cv2.LINE_AA)
 
         return canvas
