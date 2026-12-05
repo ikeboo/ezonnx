@@ -29,7 +29,7 @@ print(res.class_token, res.patch_tokens)
 | Feature extraction | DINOv2<br>DINOv3<br>SigLIP2 | [Feature extraction](examples/feature_extraction.ipynb) |
 | Person pose estimation | DWPose (whole body)<br>RTMPose (17 keypoints and whole body)<br>ViTPose+ (17 keypoints)<br>RTMO (multi-person pose estimation)<br>RTMW (whole body)<br>MotionBERT 3D (3D pose estimation) | [Object detection](examples/object_detection.ipynb) |
 | Face recognition | YuNet (face and landmark detection) | [Face recognition](examples/face_recognition.ipynb) |
-| Gaze estimation | GazeDetector (YuNet + Open Model Zoo) | [Gaze estimation](examples/gaze_estimation.ipynb) |
+| Gaze estimation | GazeDetector (Open Model Zoo, Qualcomm EyeGaze, or PINTO) | [Gaze estimation](examples/gaze_estimation.ipynb) |
 | Depth estimation | DepthAnythingV2<br>ZipDepth (FP32) | [Image processing](examples/image_processing.ipynb) |
 | Background removal | RMBG1.4<br>ORMBG | [Image processing](examples/image_processing.ipynb) |
 | Image inpainting | LaMa | [Image processing](examples/image_processing.ipynb) |
@@ -74,6 +74,22 @@ visualize_images(
 )
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
+
+GazeDetector estimates a gaze direction for each detected face and checks
+whether it falls within an angular threshold of the camera.
+
+```python
+from ezonnx import GazeDetector
+
+# Select "default", "qualcomm-eyegaze" or "pinto".
+result = GazeDetector("pinto", camera_angle_threshold_deg=15)("examples/images/face.jpg")
+print(result.gaze_vectors, result.looking_at_camera)
+```
+
+Check `GazeResult.valid` before using a gaze estimate. Closed, missing, or
+unusable eyes yield an invalid estimate. The default gaze weights and shared
+head-pose, landmarks, and eye-state weights are available from
+[bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
 
 Find more notebook samples in the [examples/](examples/) folder.
 
