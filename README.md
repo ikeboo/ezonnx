@@ -75,22 +75,6 @@ visualize_images(
 ```
 <img src=./assets/quickstart.jpg  width=800/> 
 
-GazeDetector estimates a gaze direction for each detected face and checks
-whether it falls within an angular threshold of the camera.
-
-```python
-from ezonnx import GazeDetector
-
-# Select "default", "qualcomm-eyegaze" or "pinto".
-result = GazeDetector("pinto", camera_angle_threshold_deg=15)("examples/images/face.jpg")
-print(result.gaze_vectors, result.looking_at_camera)
-```
-
-Check `GazeResult.valid` before using a gaze estimate. Closed, missing, or
-unusable eyes yield an invalid estimate. The default gaze weights and shared
-head-pose, landmarks, and eye-state weights are available from
-[bukuroo/GazeDetector-ONNX](https://huggingface.co/bukuroo/GazeDetector-ONNX).
-
 Find more notebook samples in the [examples/](examples/) folder.
 
 ---

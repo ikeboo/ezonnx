@@ -81,3 +81,11 @@ All results returned by the inferencer must be of type `Result`, which is define
 Result class must have at least two attributes normally except for some special cases like classification:
 - `original_img`: The original input image, which can be a `np.ndarray` BGR image.
 - `visualized_img`: The image with the inference result visualized, which can be a `np.ndarray` BGR image.
+
+### Update or Create the notebook
+For new inferencers, add a sample code to the notebook.
+If new type of inferencer, create a new one, else add the sample code to the existing notebook. The notebook should be placed in the `examples` folder and named after the task, e.g., `examples/ocr.ipynb`, `examples/image_classification.ipynb`, etc. The notebook should include a brief description of the model.
+
+### Update the README.md
+Add the new inferencer to the `Models & Sample Notebooks` table in the README.md
+Don't add a samle code to the README.md, only add the model name and the link to the notebook. The notebook should contain the sample code for the inferencer.
