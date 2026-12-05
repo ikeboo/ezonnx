@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import onnxruntime as ort
 
 from ezonnx.data_classes.registered_point_cloud import PointCloudRegistrationResult
 from ezonnx.models.rap import registration as rap_module
@@ -31,7 +32,7 @@ def test_rap_downloads_models_from_hf_when_paths_are_not_provided(monkeypatch):
         return f"/tmp/{filename}"
 
     monkeypatch.setattr(rap_module, "get_weights", fake_get_weights)
-    monkeypatch.setattr(rap_module.ort, "InferenceSession", _DummySession)
+    monkeypatch.setattr(ort, "InferenceSession", _DummySession)
 
     model = rap_module.RAP()
 
@@ -44,7 +45,7 @@ def test_rap_downloads_models_from_hf_when_paths_are_not_provided(monkeypatch):
 
 
 def test_rap_returns_the_pose_in_the_first_clouds_frame(monkeypatch):
-    monkeypatch.setattr(rap_module.ort, "InferenceSession", _DummySession)
+    monkeypatch.setattr(ort, "InferenceSession", _DummySession)
     model = rap_module.RAP(
         flow_onnx_path="flow.onnx", use_spinnet=False, refine=False,
         voxel_size=0.001, remove_outliers=False,

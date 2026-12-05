@@ -20,16 +20,20 @@ class SAM2Encoder(Inferencer):
         identifier: str | None = None,
         *,
         onnx_path: str | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = self.default_identifier if identifier is None else identifier
             self._check_identifier(identifier, self.identifiers)
             self.sess = self._download_and_compile(
-                self.repo_id, f"{self.model_slug}_{identifier}_encoder.onnx", cuda=cuda
+                self.repo_id,
+                f"{self.model_slug}_{identifier}_encoder.onnx",
+                device=device,
+                cuda=cuda,
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         model_input = self.sess.get_inputs()[0]
         self.input_name = model_input.name
@@ -72,16 +76,20 @@ class SAM2Decoder(Inferencer):
         *,
         onnx_path: str | None = None,
         mask_thresh: float | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = self.default_identifier if identifier is None else identifier
             self._check_identifier(identifier, self.identifiers)
             self.sess = self._download_and_compile(
-                self.repo_id, f"{self.model_slug}_{identifier}_decoder.onnx", cuda=cuda
+                self.repo_id,
+                f"{self.model_slug}_{identifier}_decoder.onnx",
+                device=device,
+                cuda=cuda,
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         self.mask_thresh = self.default_mask_thresh if mask_thresh is None else mask_thresh
         self.input_names = [value.name for value in self.sess.get_inputs()]
@@ -172,11 +180,18 @@ class SAM2(Inferencer):
         encoder_onnx_path: str | None = None,
         decoder_onnx_path: str | None = None,
         mask_thresh: float | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
-        self.encoder = self.encoder_class(identifier, onnx_path=encoder_onnx_path, cuda=cuda)
+        self.encoder = self.encoder_class(
+            identifier, onnx_path=encoder_onnx_path, device=device, cuda=cuda
+        )
         self.decoder = self.decoder_class(
-            identifier, onnx_path=decoder_onnx_path, mask_thresh=mask_thresh, cuda=cuda
+            identifier,
+            onnx_path=decoder_onnx_path,
+            mask_thresh=mask_thresh,
+            device=device,
+            cuda=cuda,
         )
         self._embedding: SAMEmbeddingResult | None = None
         self.reset_points()

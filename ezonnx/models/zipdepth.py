@@ -23,7 +23,8 @@ class ZipDepth(Inferencer):
         *,
         onnx_path: str | None = None,
         size: int = 384,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if not isinstance(size, int) or size < _STRIDE or size % _STRIDE:
             raise ValueError("size must be a positive integer multiple of 32.")
@@ -31,9 +32,9 @@ class ZipDepth(Inferencer):
         if onnx_path is None:
             identifier = "default" if identifier is None else identifier
             self._check_identifier(identifier, ("default",))
-            self.sess = self._download_and_compile(_HF_REPO, _HF_FILENAME, cuda=cuda)
+            self.sess = self._download_and_compile(_HF_REPO, _HF_FILENAME, device=device, cuda=cuda)
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
 
     def __call__(self, input: str | np.ndarray) -> DepthResult:

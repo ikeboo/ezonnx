@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
-import onnxruntime as ort
 from scipy.spatial import cKDTree
 
 from ...core.downloader import get_weights
@@ -302,8 +301,10 @@ class RAP(Inferencer):
         rigidity_forcing: bool = True,
         refine: bool = True,
         seed: int = 42,
-        cuda: bool = False,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
+        self._check_device(device)
         if flow_onnx_path is None or (use_spinnet and spinnet_onnx_path is None):
             identifier = "default" if identifier is None else identifier
             self._check_identifier(identifier, ("default",))
@@ -324,14 +325,9 @@ class RAP(Inferencer):
         self._rigidity_forcing = rigidity_forcing
         self._refine = refine
 
-        sess_opts = ort.SessionOptions()
-        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        providers = self._get_providers(cuda)
         if flow_onnx_path is None:
             flow_onnx_path = get_weights(HF_REPO_ID, HF_FLOW_FILENAME)
-        self._flow_sess = ort.InferenceSession(
-            str(flow_onnx_path), sess_options=sess_opts, providers=providers
-        )
+        self._flow_sess = self._compile_from_path(flow_onnx_path, device=device, cuda=cuda)
 
         self._spinnet: MiniSpinNet | None = None
         if use_spinnet:
@@ -340,8 +336,8 @@ class RAP(Inferencer):
             self._spinnet = MiniSpinNet(
                 onnx_path=spinnet_onnx_path,
                 patch_sample=512,
-                sess_options=sess_opts,
-                providers=providers,
+                device=device,
+                providers=self._get_providers(cuda) if cuda and device == "cpu" else None,
             )
 
     def __call__(self, input: Sequence[str | np.ndarray]) -> PointCloudRegistrationResult:

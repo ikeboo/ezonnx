@@ -45,7 +45,8 @@ class RTMDet(Inferencer):
         conf_thresh: float = 0.3,
         iou_thresh: float = 0.45,
         size: int = 640,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "s-coco" if identifier is None else identifier
@@ -65,9 +66,9 @@ class RTMDet(Inferencer):
             # Initialize model
             repo_id = "bukuroo/RTMDet-ONNX"
             filename = f"rtmdet_{identifier}.onnx"
-            self.sess = self._download_and_compile(repo_id, filename, cuda=cuda)
+            self.sess = self._download_and_compile(repo_id, filename, device=device, cuda=cuda)
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
         self.conf_thresh = conf_thresh

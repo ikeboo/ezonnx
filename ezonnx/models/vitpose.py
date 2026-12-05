@@ -15,13 +15,15 @@ class ViTPose(RTMPose):
     default_identifier = "small"
     default_iou_thresh = 0.45
 
-    def _load_published(self, identifier: str, quantize: str | None, *, cuda: bool):
+    def _load_published(
+        self, identifier: str, quantize: str | None, *, device: str, cuda: bool | None
+    ):
         self._check_quantize(quantize, (None, "fp16", "quantized"))
         if quantize is None:
-            return super()._load_published(identifier, quantize, cuda=cuda)
+            return super()._load_published(identifier, quantize, device=device, cuda=cuda)
         return self._download_and_compile(
             f"onnx-community/vitpose-plus-{identifier}-ONNX", "onnx/model.onnx",
-            quantize, cuda=cuda,
+            quantize, device=device, cuda=cuda,
         )
 
     def _decode_keypoints(

@@ -43,7 +43,8 @@ class GazeDetector(Inferencer):
         face_size: int = 320,
         face_conf_thresh: float = 0.5,
         camera_angle_threshold_deg: float = 15.0,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if any(
             path is None
@@ -62,16 +63,20 @@ class GazeDetector(Inferencer):
             raise ValueError("face_size must be a positive integer multiple of 32.")
         self.camera_angle_threshold_deg = camera_angle_threshold_deg
         self.face_detector = YuNet(
-            size=face_size, conf_thresh=face_conf_thresh, onnx_path=face_onnx_path
+            size=face_size, conf_thresh=face_conf_thresh, onnx_path=face_onnx_path, device=device
         )
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-        options.inter_op_num_threads = 1
-        providers = self._get_providers(cuda)
 
-        def load(role: str, path: str | None) -> ort.InferenceSession:
+        def make_session_options() -> ort.SessionOptions:
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 1
+            options.inter_op_num_threads = 1
+            return options
+
+        def load(role: str, path: str | None):
             path = path if path is not None else get_weights(HF_REPO_ID, HF_FILENAMES[role])
-            return ort.InferenceSession(str(path), sess_options=options, providers=providers)
+            return self._compile_from_path(
+                path, device=device, cuda=cuda, make_session_options=make_session_options
+            )
 
         self.gaze_model = load("gaze", gaze_onnx_path)
         self.head_pose_model = load("head-pose", head_pose_onnx_path)

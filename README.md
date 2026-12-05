@@ -46,6 +46,13 @@ Install with pip
 pip install git+https://github.com/ikeboo/ezonnx.git
 ```
 
+All inferencers default to `device="cpu"`. To use WebGPU, install the
+`webgpu` extra on Python 3.11 or later.
+
+```sh
+pip install "ezonnx[webgpu] @ git+https://github.com/ikeboo/ezonnx.git"
+```
+
 ---
 
 ## ⚡ Quick Start

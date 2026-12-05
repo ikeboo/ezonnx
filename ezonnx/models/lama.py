@@ -14,16 +14,17 @@ class LaMa(Inferencer):
         identifier: str | None = None,
         *,
         onnx_path: str | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "default" if identifier is None else identifier
             self._check_identifier(identifier, ("default",))
             self.sess = self._download_and_compile(
-                "bukuroo/LaMa-ONNX", f"lama_{identifier}.onnx", cuda=cuda
+                "bukuroo/LaMa-ONNX", f"lama_{identifier}.onnx", device=device, cuda=cuda
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         image_input, mask_input = self.sess.get_inputs()
         self.input_name = image_input.name
         self.mask_input_name = mask_input.name

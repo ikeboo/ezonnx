@@ -35,8 +35,12 @@ dependencies = [
     "pytest-mock"
 ]
 
-# 開発・テストでのみ使う依存
 [project.optional-dependencies]
+webgpu = [
+  "onnxruntime>=1.24.4; python_version >= '3.11'",
+  "onnxruntime-ep-webgpu>=0.6.0; python_version >= '3.11'",
+]
+# 開発・テストでのみ使う依存
 dev = [
   "pytest",
   "pytest-cov",

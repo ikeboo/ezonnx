@@ -22,16 +22,17 @@ class ALIKED(Inferencer):
         identifier: str | None = None,
         *,
         onnx_path: str | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "16rot-top1k-640" if identifier is None else identifier
             self._check_identifier(identifier, self._identifiers)
             self.sess = self._download_and_compile(
-                "bukuroo/ALIKED-ONNX", f"aliked_{identifier}.onnx", cuda=cuda
+                "bukuroo/ALIKED-ONNX", f"aliked_{identifier}.onnx", device=device, cuda=cuda
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         model_input = self.sess.get_inputs()[0]
         self.input_name = model_input.name
         self.height, self.width = model_input.shape[2:]
@@ -75,11 +76,12 @@ class ALIKEDLightGlue(Inferencer):
         aliked_onnx_path: str | None = None,
         lightglue_onnx_path: str | None = None,
         conf_thresh: float = 0.2,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
-        self.aliked = ALIKED(identifier, onnx_path=aliked_onnx_path, cuda=cuda)
+        self.aliked = ALIKED(identifier, onnx_path=aliked_onnx_path, device=device, cuda=cuda)
         self.lightglue = LightGlue(
-            onnx_path=lightglue_onnx_path, conf_thresh=conf_thresh, cuda=cuda
+            onnx_path=lightglue_onnx_path, conf_thresh=conf_thresh, device=device, cuda=cuda
         )
 
     def __call__(self, input: str | np.ndarray, *, target: str | np.ndarray) -> ImageMatchingResult:

@@ -27,7 +27,8 @@ class DFINE(Inferencer):
         quantize: str | None = None,
         conf_thresh: float = 0.3,
         size: int = 640,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "s" if identifier is None else identifier
@@ -36,15 +37,15 @@ class DFINE(Inferencer):
             # Initialize model
             if quantize is None:
                 self.sess = self._download_and_compile(
-                    "bukuroo/DFINE-ONNX", f"dfine_{identifier}.onnx", cuda=cuda
+                    "bukuroo/DFINE-ONNX", f"dfine_{identifier}.onnx", device=device, cuda=cuda
                 )
             else:
                 repo_id = f"onnx-community/dfine_{identifier}_obj365-ONNX"
                 self.sess = self._download_and_compile(
-                    repo_id, "onnx/model.onnx", quantize, cuda=cuda
+                    repo_id, "onnx/model.onnx", quantize, device=device, cuda=cuda
                 )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
         self.conf_thresh = conf_thresh

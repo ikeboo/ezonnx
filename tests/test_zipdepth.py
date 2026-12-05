@@ -27,7 +27,9 @@ def test_hugging_face_weights(identifier):
     sess = FakeSession()
     with patch.object(ZipDepth, "_download_and_compile", return_value=sess) as download:
         model = ZipDepth(identifier, cuda=False)
-    download.assert_called_once_with("bukuroo/ZipDepth-ONNX", "zipdepth_default.onnx", cuda=False)
+    download.assert_called_once_with(
+        "bukuroo/ZipDepth-ONNX", "zipdepth_default.onnx", device="cpu", cuda=False
+    )
     assert model.sess is sess
 
 
@@ -35,8 +37,8 @@ def test_hugging_face_weights(identifier):
 def test_local_inference_contract(tmp_path, from_path):
     sess = FakeSession()
     with patch.object(ZipDepth, "_compile_from_path", return_value=sess) as compile_model:
-        model = ZipDepth(onnx_path="arbitrary_name.onnx", size=128, cuda=False)
-    compile_model.assert_called_once_with("arbitrary_name.onnx", cuda=False)
+        model = ZipDepth(onnx_path="arbitrary_name.onnx", size=128, device="webgpu")
+    compile_model.assert_called_once_with("arbitrary_name.onnx", device="webgpu", cuda=None)
     image = np.full((75, 150, 3), (32, 64, 128), dtype=np.uint8)
     path = str(tmp_path / "input.png")
     assert cv2.imwrite(path, image)

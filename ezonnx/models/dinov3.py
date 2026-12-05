@@ -34,7 +34,8 @@ class DINOv3(Inferencer):
         quantize: Optional[str] = None,
         size: int = 384,
         patch: int = 16,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if size <= 0 or size % 16 != 0:
             raise ValueError(f"Input size must be a multiple of 16. Given size: {size}.")
@@ -48,15 +49,15 @@ class DINOv3(Inferencer):
                     "bukuroo/DINOv3-ONNX",
                     f"{identifier}/dinov3_{identifier}.onnx",
                     data=f"{identifier}/model.onnx_data",
-                    cuda=cuda,
+                    device=device, cuda=cuda,
                 )
             else:
                 repo_id = f"onnx-community/dinov3-{identifier}-pretrain-lvd1689m-ONNX"
                 self.sess = self._download_and_compile(
-                    repo_id, "onnx/model.onnx", quantize, data=True, cuda=cuda
+                    repo_id, "onnx/model.onnx", quantize, data=True, device=device, cuda=cuda
                 )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
         self.patch = patch

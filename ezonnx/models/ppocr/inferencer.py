@@ -21,7 +21,8 @@ class PPOCR(Inferencer):
         conf_thresh: float = 0.5,
         det_conf_thresh: float = 0.6,
         unclip_ratio: float = 1.3,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         repo_id = "bukuroo/PPOCR-ONNX"
         identifier = "v5-server" if identifier is None else identifier
@@ -31,8 +32,8 @@ class PPOCR(Inferencer):
 
         def load(onnx_path, filename):
             if onnx_path is not None:
-                return self._compile_from_path(onnx_path, cuda=cuda)
-            return self._download_and_compile(repo_id, filename, cuda=cuda)
+                return self._compile_from_path(onnx_path, device=device, cuda=cuda)
+            return self._download_and_compile(repo_id, filename, device=device, cuda=cuda)
 
         self.sess_det = load(det_onnx_path, f"ppocr_{identifier}_det.onnx")
         self.sess_rec = load(rec_onnx_path, f"ppocr_{identifier}_rec.onnx")

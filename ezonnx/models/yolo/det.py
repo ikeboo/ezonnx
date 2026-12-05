@@ -21,9 +21,10 @@ class _YOLO(Inferencer, Generic[DetectionResultT]):
         onnx_path: str,
         size: int | tuple[int, int] | None = None,
         conf_thresh: float | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
-        self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+        self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         model_input = self.sess.get_inputs()[0]
         self.input_name = model_input.name
         if size is None:
@@ -60,9 +61,12 @@ class _YOLOWithNMS(_YOLO[DetectionResultT]):
         size: int | tuple[int, int] | None = None,
         conf_thresh: float | None = None,
         iou_thresh: float = 0.45,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
-        super().__init__(onnx_path=onnx_path, size=size, conf_thresh=conf_thresh, cuda=cuda)
+        super().__init__(
+            onnx_path=onnx_path, size=size, conf_thresh=conf_thresh, device=device, cuda=cuda
+        )
         self.iou_thresh = iou_thresh
 
 

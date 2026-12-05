@@ -16,6 +16,8 @@ def test_public_inferencer_signatures():
         if value is ezonnx.Inferencer:
             continue
 
+        device = signature(value).parameters["device"]
+        assert device.kind == Parameter.KEYWORD_ONLY and device.default == "cpu", value.__name__
         positional = [
             p.name
             for p in signature(value).parameters.values()
@@ -40,6 +42,7 @@ def test_prompt_models_use_local_weights_and_share_the_same_result(monkeypatch, 
     embedding, high_res_0, high_res_1 = [np.full((1, 1, 1, 1), i) for i in (2, 3, 4)]
 
     def local(_, path, **kwargs):
+        assert kwargs["device"] == "webgpu"
         loaded.append(path)
         if path == "first.onnx":
             features = (
@@ -74,7 +77,9 @@ def test_prompt_models_use_local_weights_and_share_the_same_result(monkeypatch, 
     for cls in (encoder, decoder):
         monkeypatch.setattr(cls, "_compile_from_path", local)
         monkeypatch.setattr(cls, "_download_and_compile", unexpected_download)
-    model = model_cls(encoder_onnx_path="first.onnx", decoder_onnx_path="second.onnx")
+    model = model_cls(
+        encoder_onnx_path="first.onnx", decoder_onnx_path="second.onnx", device="webgpu"
+    )
     image = np.zeros((16, 60, 3), dtype=np.uint8)
     points = np.array([[10, 4]], dtype=np.int32)
 

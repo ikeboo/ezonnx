@@ -14,16 +14,17 @@ class LightGlue(Inferencer):
         *,
         onnx_path: str | None = None,
         conf_thresh: float = 0.2,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "aliked" if identifier is None else identifier
             self._check_identifier(identifier, ("aliked",))
             self.sess = self._download_and_compile(
-                "bukuroo/LightGlue-ONNX", f"lightglue_{identifier}.onnx", cuda=cuda
+                "bukuroo/LightGlue-ONNX", f"lightglue_{identifier}.onnx", device=device, cuda=cuda
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.conf_thresh = conf_thresh
 
     def __call__(

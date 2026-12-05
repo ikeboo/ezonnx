@@ -27,15 +27,19 @@ class MiniSpinNet(Inferencer):
         *,
         onnx_path: str,
         patch_sample: int = 512,
+        device: str = "cpu",
         sess_options: Optional[ort.SessionOptions] = None,
         providers: Optional[List[str]] = None,
     ) -> None:
         self._patch_sample = patch_sample
-        self._sess = ort.InferenceSession(
-            str(onnx_path),
-            sess_options=sess_options,
-            providers=providers or ["CPUExecutionProvider"],
-        )
+        if device == "cpu" and (sess_options is not None or providers):
+            self._sess = ort.InferenceSession(
+                str(onnx_path),
+                sess_options=sess_options,
+                providers=providers or self._get_providers(),
+            )
+        else:
+            self._sess = self._compile_from_path(onnx_path, device=device)
         self._input_names = {inp.name for inp in self._sess.get_inputs()}
         self._accepts_des_r = "des_r" in self._input_names
 

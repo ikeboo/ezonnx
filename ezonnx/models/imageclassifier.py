@@ -41,14 +41,15 @@ class ImageClassifier(Inferencer):
         center_crop: bool = True,
         std: Tuple[float, float, float] = (0.485, 0.456, 0.406),
         mean: Tuple[float, float, float] = (0.229, 0.224, 0.225),
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         self.standardize = standardize
         self.center_crop = center_crop
         self.std = std
         self.mean = mean
 
-        self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+        self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         model_input = self.sess.get_inputs()[0]
         if size is None:

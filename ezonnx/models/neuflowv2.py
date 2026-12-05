@@ -14,16 +14,17 @@ class NeuFlowV2(Inferencer):
         identifier: str | None = None,
         *,
         onnx_path: str | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "mixed" if identifier is None else identifier
             self._check_identifier(identifier, ("mixed", "sintel", "things"))
             self.sess = self._download_and_compile(
-                "bukuroo/NeuFlowV2-ONNX", f"neuflowv2_{identifier}.onnx", cuda=cuda
+                "bukuroo/NeuFlowV2-ONNX", f"neuflowv2_{identifier}.onnx", device=device, cuda=cuda
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         inputs = self.sess.get_inputs()
         self.input_names = [value.name for value in inputs]

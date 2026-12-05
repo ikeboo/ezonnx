@@ -22,7 +22,8 @@ class DepthAnythingV2(Inferencer):
         onnx_path: str | None = None,
         quantize: str | None = None,
         size: int = 518,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "small" if identifier is None else identifier
@@ -31,15 +32,18 @@ class DepthAnythingV2(Inferencer):
 
             if quantize is None:
                 self.sess = self._download_and_compile(
-                    "bukuroo/DepthAnythingV2-ONNX", f"depthanythingv2_{identifier}.onnx", cuda=cuda
+                    "bukuroo/DepthAnythingV2-ONNX",
+                    f"depthanythingv2_{identifier}.onnx",
+                    device=device,
+                    cuda=cuda,
                 )
             else:
                 repo_id = f"onnx-community/depth-anything-v2-{identifier}"
                 self.sess = self._download_and_compile(
-                    repo_id, "onnx/model.onnx", quantize, cuda=cuda
+                    repo_id, "onnx/model.onnx", quantize, device=device, cuda=cuda
                 )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
 

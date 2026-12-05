@@ -21,21 +21,26 @@ class MotionBERT3D(Inferencer):
         *,
         onnx_path: str | None = None,
         pose_detector: Inferencer | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "27" if identifier is None else identifier
             self._check_identifier(identifier, ("27", "81", "243"))
             self.sess = self._download_and_compile(
-                "bukuroo/MotionBERT3D-ONNX", f"motionbert3d_{identifier}.onnx", cuda=cuda
+                "bukuroo/MotionBERT3D-ONNX",
+                f"motionbert3d_{identifier}.onnx",
+                device=device,
+                cuda=cuda,
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         self.n_frames = self.sess.get_inputs()[0].shape[1]
         if not isinstance(self.n_frames, int) or self.n_frames <= 0:
             raise ValueError("The ONNX model must declare a fixed positive frame count.")
         self._pose_detector = pose_detector
+        self._device = device
         self._cuda = cuda
 
     def __call__(
@@ -84,7 +89,7 @@ class MotionBERT3D(Inferencer):
 
     def _read_video(self, path: str, start_frame: int, end_frame: int | None) -> np.ndarray:
         if self._pose_detector is None:
-            self._pose_detector = RTMPose(cuda=self._cuda)
+            self._pose_detector = RTMPose(device=self._device, cuda=self._cuda)
         capture = cv2.VideoCapture(path)
         try:
             if not capture.isOpened():

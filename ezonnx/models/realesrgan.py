@@ -15,7 +15,8 @@ class RealESRGAN(Inferencer):
         *,
         onnx_path: str | None = None,
         size: int | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "x4plus-128" if identifier is None else identifier
@@ -23,10 +24,10 @@ class RealESRGAN(Inferencer):
             if size is not None:
                 raise ValueError("Select the published input size through identifier (x4plus-128).")
             self.sess = self._download_and_compile(
-                "bukuroo/RealESRGAN-ONNX", f"realesrgan_{identifier}.onnx", cuda=cuda
+                "bukuroo/RealESRGAN-ONNX", f"realesrgan_{identifier}.onnx", device=device, cuda=cuda
             )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         model_input = self.sess.get_inputs()[0]
         self.input_name = model_input.name

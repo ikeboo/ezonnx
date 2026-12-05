@@ -30,7 +30,8 @@ class ORMBG(Inferencer):
         onnx_path: str | None = None,
         quantize: Optional[str] = None,
         size: int = 1024,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "default" if identifier is None else identifier
@@ -39,14 +40,18 @@ class ORMBG(Inferencer):
 
             if quantize is None:
                 self.sess = self._download_and_compile(
-                    "bukuroo/ORMBG-ONNX", "ormbg_default.onnx", cuda=cuda
+                    "bukuroo/ORMBG-ONNX", "ormbg_default.onnx", device=device, cuda=cuda
                 )
             else:
                 self.sess = self._download_and_compile(
-                    "onnx-community/ormbg-ONNX", "onnx/model.onnx", quantize, cuda=cuda
+                    "onnx-community/ormbg-ONNX",
+                    "onnx/model.onnx",
+                    quantize,
+                    device=device,
+                    cuda=cuda,
                 )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
 

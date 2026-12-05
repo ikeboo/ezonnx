@@ -40,7 +40,8 @@ class SigLIP2(Inferencer):
         tokenizer_path: str | None = None,
         size: int | None = None,
         quantize: str | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         identifier = "base-patch16-256" if identifier is None else identifier
         use_published = quantize is None and identifier in _PUBLISHED_VARIANTS
@@ -50,7 +51,7 @@ class SigLIP2(Inferencer):
 
         def load(role, onnx_path):
             if onnx_path is not None:
-                return self._compile_from_path(onnx_path, cuda=cuda)
+                return self._compile_from_path(onnx_path, device=device, cuda=cuda)
             if use_published:
                 has_data = (
                     not identifier.startswith("base-")
@@ -61,10 +62,10 @@ class SigLIP2(Inferencer):
                     repo_id,
                     f"{identifier}/siglip2_{identifier}_{role}.onnx",
                     data=f"{identifier}/{role}_model.onnx_data" if has_data else False,
-                    cuda=cuda,
+                    device=device, cuda=cuda,
                 )
             return self._download_and_compile(
-                repo_id, f"onnx/{role}_model.onnx", quantize, cuda=cuda
+                repo_id, f"onnx/{role}_model.onnx", quantize, device=device, cuda=cuda
             )
 
         self.vision_sess = load("vision", vision_onnx_path)

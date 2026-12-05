@@ -30,7 +30,8 @@ class RMBG14(Inferencer):
         onnx_path: str | None = None,
         quantize: Optional[str] = None,
         size: int = 1024,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if onnx_path is None:
             identifier = "default" if identifier is None else identifier
@@ -39,9 +40,11 @@ class RMBG14(Inferencer):
 
             repo_id = "briaai/RMBG-1.4"
             filename = "onnx/model.onnx"
-            self.sess = self._download_and_compile(repo_id, filename, quantize, cuda=cuda)
+            self.sess = self._download_and_compile(
+                repo_id, filename, quantize, device=device, cuda=cuda
+            )
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
         self.input_name = self.sess.get_inputs()[0].name
         self.size = size
 

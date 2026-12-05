@@ -32,16 +32,17 @@ class RTMPose(Inferencer):
         keypoint_thresh: float = 0.3,
         iou_thresh: float | None = None,
         quantize: str | None = None,
-        cuda: bool = True,
+        device: str = "cpu",
+        cuda: bool | None = None,
     ) -> None:
         if person_detector is not None and person_detector_onnx_path is not None:
             raise ValueError("Supply either person_detector or person_detector_onnx_path.")
         if onnx_path is None:
             identifier = self.default_identifier if identifier is None else identifier
             self._check_identifier(identifier, self.identifiers)
-            self.sess = self._load_published(identifier, quantize, cuda=cuda)
+            self.sess = self._load_published(identifier, quantize, device=device, cuda=cuda)
         else:
-            self.sess = self._compile_from_path(onnx_path, cuda=cuda)
+            self.sess = self._compile_from_path(onnx_path, device=device, cuda=cuda)
 
         model_input = self.sess.get_inputs()[0]
         height, width = model_input.shape[2:]
@@ -59,12 +60,15 @@ class RTMPose(Inferencer):
         self._person_detector = person_detector
         self._person_detector_onnx_path = person_detector_onnx_path
         self._iou_thresh = self.default_iou_thresh if iou_thresh is None else iou_thresh
+        self._device = device
         self._cuda = cuda
 
-    def _load_published(self, identifier: str, quantize: str | None, *, cuda: bool):
+    def _load_published(
+        self, identifier: str, quantize: str | None, *, device: str, cuda: bool | None
+    ):
         self._check_quantize(quantize, (None,))
         return self._download_and_compile(
-            self.repo_id, f"{self.model_slug}_{identifier}.onnx", cuda=cuda
+            self.repo_id, f"{self.model_slug}_{identifier}.onnx", device=device, cuda=cuda
         )
 
     def __call__(
@@ -78,7 +82,7 @@ class RTMPose(Inferencer):
             if self._person_detector is None:
                 self._person_detector = RTMDet(
                     "m-person", onnx_path=self._person_detector_onnx_path,
-                    iou_thresh=self._iou_thresh, cuda=self._cuda,
+                    iou_thresh=self._iou_thresh, device=self._device, cuda=self._cuda,
                 )
             detections = self._person_detector(image)
             boxes = detections.boxes
