@@ -43,57 +43,56 @@ def test_rap_downloads_models_from_hf_when_paths_are_not_provided(monkeypatch):
     assert model._spinnet is not None
 
 
-def test_rap_call_returns_registered_point_cloud(monkeypatch):
-    def fake_get_weights(repo_id: str, filename: str) -> str:
-        return f"/tmp/{filename}"
-
-    monkeypatch.setattr(rap_module, "get_weights", fake_get_weights)
+def test_rap_returns_the_pose_in_the_first_clouds_frame(monkeypatch):
     monkeypatch.setattr(rap_module.ort, "InferenceSession", _DummySession)
-
-    model = rap_module.RAP()
-    point_clouds = [
-        np.zeros((4, 3), dtype=np.float32),
-        np.ones((4, 3), dtype=np.float32),
-    ]
-    registered = [
-        point_clouds[0].copy(),
-        (point_clouds[1] + 2.0).astype(np.float32),
-    ]
-    transforms = [
-        np.eye(4, dtype=np.float64),
-        np.array(
-            [
-                [1.0, 0.0, 0.0, 2.0],
-                [0.0, 1.0, 0.0, 2.0],
-                [0.0, 0.0, 1.0, 2.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            dtype=np.float64,
-        ),
-    ]
-
-    condition = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float32)
-    prepared = {
-        "parts_orig": point_clouds,
-        "primary_idx": 0,
-        "primary_trans": np.zeros(3),
-        "scale_val": 1,
-        "gt_trans": np.zeros(3),
-        "part_trans": np.zeros((2, 3)),
-        "offsets": [0, 4, 8],
-        "cond": np.vstack([condition, condition]),
-    }
-    monkeypatch.setattr(model, "_preprocess", lambda input: prepared)
-    monkeypatch.setattr(
-        model, "_run_flow_model", lambda prep: np.vstack([condition, condition + 2])
+    model = rap_module.RAP(
+        flow_onnx_path="flow.onnx", use_spinnet=False, refine=False,
+        voxel_size=0.001, remove_outliers=False,
     )
+    points = np.random.default_rng(7).uniform(-1, 1, size=(96, 3)).astype(np.float32)
+    moving_rotation = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    moving_offset = np.array([3, -2, 0.5])
+    point_clouds = [points[:32], points @ moving_rotation.T + moving_offset]
 
+    def predict(prepared):
+        assert prepared["primary_idx"] == 1
+        # The flow is free to place its prediction in an arbitrary shared frame.
+        ref, moving = prepared["sampled_parts"]
+        shared = np.concatenate((ref, (moving - moving_offset) @ moving_rotation))
+        shared_rotation = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+        return (shared @ shared_rotation.T + [0.1, 0.5, -0.3]) / prepared["scale_val"]
+
+    monkeypatch.setattr(model, "_run_flow_model", predict)
     result = model(input=point_clouds)
 
     assert isinstance(result, PointCloudRegistrationResult)
-    np.testing.assert_allclose(result.original_point_clouds, point_clouds)
-    np.testing.assert_allclose(result.point_clouds, registered, atol=1e-7)
-    np.testing.assert_allclose(result.transforms, transforms, atol=1e-7)
+    np.testing.assert_array_equal(result.point_clouds[0], points[:32])
+    np.testing.assert_array_equal(result.transforms[0], np.eye(4))
+    np.testing.assert_allclose(result.point_clouds[1], points, atol=1e-6)
+    np.testing.assert_allclose(result.transforms[1, :3, :3], moving_rotation.T, atol=1e-6)
+    np.testing.assert_allclose(
+        result.transforms[1, :3, 3], -moving_rotation.T @ moving_offset, atol=1e-6
+    )
+
+
+def test_rap_refines_indirectly_overlapping_clouds_and_preserves_disconnected_poses():
+    rng = np.random.default_rng(5)
+    left = rng.uniform(-1, 1, size=(96, 3))
+    right = rng.uniform(-1, 1, size=(96, 3)) + [4, 0, 0]
+    bridge = np.concatenate((left, right))
+    disconnected = rng.uniform(-1, 1, size=(96, 3)) + [8, 3, 0]
+    # The right cloud comes first in the input order, but it only overlaps the bridge.
+    clouds = [left, right, bridge, disconnected]
+    transforms = np.repeat(np.eye(4)[None], len(clouds), axis=0)
+    transforms[1:, :3, 3] = [0.08, -0.04, 0.07]
+    original = transforms.copy()
+
+    rap_module.RAP._refine_poses(clouds, transforms, radius=0.25)
+
+    np.testing.assert_array_equal(transforms[0], original[0])
+    np.testing.assert_allclose(transforms[1], np.eye(4), atol=1e-6)
+    np.testing.assert_allclose(transforms[2], np.eye(4), atol=1e-6)
+    np.testing.assert_array_equal(transforms[3], original[3])
 
 
 def test_rap_preprocess_helpers_are_torch_free():

@@ -23,9 +23,8 @@ RAP の処理概要:
     2. SpinNet ONNX で局所特徴を抽出します。use_spinnet=False の場合はゼロ特徴を使います。
     3. RAP の Flow ONNX モデルに対して Euler 積分で反復推論し、
        正規化空間で各点が登録後にあるべき位置を推定します。
-    4. ダウンサンプル点の推定結果から Procrustes で剛体変換を
-       求め、その変換を元のフル解像度点群へ適用し、最後に元の
-       座標系へ戻して登録済み点群を出力します。
+    4. 推定した剛体変換を先頭点群の座標系に変換し、重複点で位置合わせを補正して
+       元の点群に適用します。
 """
 
 from __future__ import annotations
@@ -37,6 +36,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import onnxruntime as ort
+from scipy.spatial import cKDTree
 
 from ...core.downloader import get_weights
 from ...core.inferencer import Inferencer
@@ -195,6 +195,70 @@ def _solve_procrustes(
     return R, t
 
 
+def _apply_transform(points: np.ndarray, transform: np.ndarray) -> np.ndarray:
+    return points @ transform[:3, :3].T + transform[:3, 3]
+
+
+def _overlap_cost(points: np.ndarray, reference: cKDTree, radius: float) -> float:
+    forward, _ = reference.query(points, distance_upper_bound=radius)
+    reverse, _ = cKDTree(points).query(reference.data, distance_upper_bound=radius)
+    return float(
+        np.mean((np.minimum(forward, radius) / radius) ** 2)
+        + np.mean((np.minimum(reverse, radius) / radius) ** 2)
+    )
+
+
+def _refine_overlap(
+    source: np.ndarray, reference: cKDTree, initial: np.ndarray, radius: float
+) -> np.ndarray | None:
+    """Refine a pose using only nearby correspondences in both directions."""
+    transform = initial.copy()
+    initial_points = _apply_transform(source, initial)
+    for level, distance_limit in enumerate((radius, radius / 2, radius / 4)):
+        for iteration in range(35):
+            points = _apply_transform(source, transform)
+            distances, indices = reference.query(points, distance_upper_bound=distance_limit)
+            keep = distances < distance_limit
+            if keep.sum() < max(6, 0.07 * len(points)) or np.unique(indices[keep]).size < 6:
+                if level == 0 and iteration == 0:
+                    return None
+                break
+
+            # Include reference-to-source matches so a sparse fragment can
+            # refine against a denser scan without relying on its density.
+            reverse_distances, reverse_indices = cKDTree(points).query(
+                reference.data, distance_upper_bound=distance_limit
+            )
+            reverse_keep = reverse_distances < distance_limit
+            matched_source = np.concatenate((points[keep], points[reverse_indices[reverse_keep]]))
+            matched_reference = np.concatenate((
+                reference.data[indices[keep]], reference.data[reverse_keep]
+            ))
+            center = matched_source.mean(axis=0)
+            if np.linalg.matrix_rank(matched_source - center) < 2:
+                return None
+
+            rotation, translation = _solve_procrustes(matched_source, matched_reference)
+            transform[:3, :3] = rotation @ transform[:3, :3]
+            transform[:3, 3] = rotation @ transform[:3, 3] + translation
+            step = max(
+                np.linalg.norm(rotation - np.eye(3)),
+                np.linalg.norm(rotation @ center + translation - center)
+                / distance_limit,
+            )
+            if step < 1e-4:
+                break
+
+    score_radius = radius / 2
+    refined_points = _apply_transform(source, transform)
+    if _overlap_cost(refined_points, reference, score_radius) < _overlap_cost(
+        initial_points, reference, score_radius
+    ):
+        return transform
+    return initial
+
+
+
 def _calculate_voxel_coverage(points: np.ndarray, voxel_size: float) -> int:
     """Count occupied voxels for a point cloud."""
     if len(points) == 0:
@@ -213,7 +277,8 @@ class RAP(Inferencer):
     This implementation mirrors the Torch demo/test pipeline closely:
     adaptive voxel preprocessing, voxel-adaptive FPS allocation, largest-part
     anchoring, optional SpinNet local features, Euler sampling with rigidity
-    forcing, and final output expressed relative to the first input cloud.
+    forcing, and final poses in the first cloud's frame. Set `refine=False`
+    to skip geometric ICP refinement of the flow poses.
     """
 
     def __init__(
@@ -235,8 +300,9 @@ class RAP(Inferencer):
         outlier_nb_neighbors: int = 20,
         outlier_std_ratio: float = 2.5,
         rigidity_forcing: bool = True,
+        refine: bool = True,
         seed: int = 42,
-        cuda: bool = True,
+        cuda: bool = False,
     ) -> None:
         if flow_onnx_path is None or (use_spinnet and spinnet_onnx_path is None):
             identifier = "default" if identifier is None else identifier
@@ -256,6 +322,7 @@ class RAP(Inferencer):
         self._outlier_nb_neighbors = outlier_nb_neighbors
         self._outlier_std_ratio = outlier_std_ratio
         self._rigidity_forcing = rigidity_forcing
+        self._refine = refine
 
         sess_opts = ort.SessionOptions()
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -474,7 +541,7 @@ class RAP(Inferencer):
 
         fps_indices = self._batched_fps_indices(fps_source_parts, target_per_part, rng=rng)
         sampled_parts: List[np.ndarray] = []
-        for idx, (fps_pts, fps_idx) in enumerate(zip(fps_source_parts, fps_indices)):
+        for fps_pts, fps_idx in zip(fps_source_parts, fps_indices):
             sampled = fps_pts[fps_idx].astype(np.float32, copy=True)
             sampled_parts.append(sampled)
 
@@ -482,32 +549,13 @@ class RAP(Inferencer):
         offsets = np.concatenate([[0], np.cumsum(counts)])
         n_parts = len(sampled_parts)
         primary_idx = int(np.argmax(counts))
-        primary_trans = sampled_parts[primary_idx].mean(axis=0, dtype=np.float64)
-
-        shifted = [
-            sampled.astype(np.float64) - primary_trans
-            for sampled in sampled_parts
-        ]
-        scale = float(np.max(np.abs(shifted[primary_idx])) * 1.5)
+        origins = np.stack([part.mean(axis=0, dtype=np.float64) for part in sampled_parts])
+        centered = [part - origin for part, origin in zip(sampled_parts, origins)]
+        scale = float(np.max(np.abs(centered[primary_idx])) * 1.5)
         if not np.isfinite(scale) or scale <= 0.0:
             raise ValueError("Invalid normalization scale computed from input point clouds.")
 
-        scaled = [part / scale for part in shifted]
-        all_scaled = np.concatenate(scaled, axis=0)
-        gt_trans = all_scaled.mean(axis=0)
-        pts_gt_parts = [part - gt_trans for part in scaled]
-
-        cond_parts: List[np.ndarray] = []
-        part_trans: List[np.ndarray] = []
-        for i, pts_gt_part in enumerate(pts_gt_parts):
-            trans_i = pts_gt_part.mean(axis=0)
-            part_trans.append(trans_i.astype(np.float64))
-            if i == primary_idx:
-                cond_parts.append((pts_gt_part + gt_trans).astype(np.float32))
-            else:
-                cond_parts.append((pts_gt_part - trans_i).astype(np.float32))
-
-        cond = np.concatenate(cond_parts, axis=0).astype(np.float32)
+        cond = (np.concatenate(centered, axis=0) / scale).astype(np.float32)
         segment_ids = np.empty(offsets[-1], dtype=np.int64)
         anchor_indices = np.zeros(offsets[-1], dtype=bool)
         for i in range(n_parts):
@@ -530,11 +578,10 @@ class RAP(Inferencer):
             "counts": counts,
             "offsets": offsets,
             "primary_idx": primary_idx,
-            "primary_trans": primary_trans.astype(np.float64),
             "scale_val": scale,
-            "gt_trans": gt_trans.astype(np.float64),
-            "part_trans": part_trans,
-            "parts_orig": [pts.astype(np.float32, copy=True) for pts in point_clouds],
+            "origins": origins,
+            "parts_orig": [pts.copy() for pts in point_clouds],
+            "refinement_parts": fps_source_parts if self._refine else None,
             "sampled_parts": sampled_parts,
             "target_per_part": target_per_part,
             "effective_params": params,
@@ -621,57 +668,68 @@ class RAP(Inferencer):
     def _postprocess(
         self, output: np.ndarray, *, prepared: dict
     ) -> PointCloudRegistrationResult:
-        prep = prepared
-        offsets = prep["offsets"]
-        primary_idx = prep["primary_idx"]
-        primary_trans = prep["primary_trans"]
-        scale_val = prep["scale_val"]
-        gt_trans = prep["gt_trans"]
-        part_trans = prep["part_trans"]
-        parts_orig = prep["parts_orig"]
-        cond = prep["cond"]
+        clouds = prepared["parts_orig"]
+        origins = prepared["origins"]
+        scale = prepared["scale_val"]
+        cond = prepared["cond"]
+        offsets = prepared["offsets"]
 
-        world_transforms: List[np.ndarray] = []
-        for i, _pts_orig in enumerate(parts_orig):
-            s, e = offsets[i], offsets[i + 1]
-            cond_i = cond[s:e].astype(np.float64)
-            pred_i = output[s:e].astype(np.float64)
-            rot_i, trans_i = _solve_procrustes(cond_i, pred_i)
+        # RAP estimates all poses in a shared normalized frame. Express the
+        # fitted poses relative to input zero, regardless of the internal anchor.
+        poses = [
+            _solve_procrustes(
+                cond[start:end].astype(np.float64), output[start:end].astype(np.float64)
+            )
+            for start, end in zip(offsets[:-1], offsets[1:])
+        ]
+        reference_rotation, reference_translation = poses[0]
+        transforms = np.repeat(np.eye(4, dtype=np.float64)[None], len(clouds), axis=0)
+        for i, (rotation, translation) in enumerate(poses[1:], start=1):
+            relative_rotation = reference_rotation.T @ rotation
+            origin_in_reference = origins[0] + scale * (
+                reference_rotation.T @ (translation - reference_translation)
+            )
+            transforms[i, :3, :3] = relative_rotation
+            transforms[i, :3, 3] = origin_in_reference - relative_rotation @ origins[i]
 
-            if i == primary_idx:
-                trans_world = (
-                    (-primary_trans) @ rot_i.T
-                    + scale_val * (trans_i + gt_trans)
-                    + primary_trans
-                )
-            else:
-                trans_world = (
-                    (-primary_trans - scale_val * (gt_trans + part_trans[i])) @ rot_i.T
-                    + scale_val * (trans_i + gt_trans)
-                    + primary_trans
-                )
+        if self._refine:
+            voxel_size = prepared["effective_params"]["voxel_size"]
+            radius = min(max(8 * voxel_size, 0.07 * scale), 0.15 * scale)
+            self._refine_poses(prepared["refinement_parts"], transforms, radius)
 
-            transform = np.eye(4, dtype=np.float64)
-            transform[:3, :3] = rot_i
-            transform[:3, 3] = trans_world
-            world_transforms.append(transform)
-
-        reference_inv = np.linalg.inv(world_transforms[0])
-        registered: List[np.ndarray] = [parts_orig[0].copy()]
-        transforms: List[np.ndarray] = [np.eye(4, dtype=np.float64)]
-
-        for i in range(1, len(parts_orig)):
-            relative = reference_inv @ world_transforms[i]
-            pts = parts_orig[i].astype(np.float64)
-            reg = pts @ relative[:3, :3].T + relative[:3, 3]
-            registered.append(reg.astype(np.float32))
-            transforms.append(relative.astype(np.float64, copy=False))
-
+        registered = [clouds[0].copy()]
+        for cloud, transform in zip(clouds[1:], transforms[1:]):
+            registered.append(_apply_transform(cloud, transform).astype(cloud.dtype))
         return PointCloudRegistrationResult(
-            original_point_clouds=parts_orig,
-            point_clouds=registered,
-            transforms=np.stack(transforms),
+            original_point_clouds=clouds, point_clouds=registered, transforms=transforms
         )
+
+    @staticmethod
+    def _refine_poses(
+        parts: list[np.ndarray], transforms: np.ndarray, radius: float
+    ) -> None:
+        # Bound ICP cost on dense scans using the spatially ordered voxel samples.
+        samples = [
+            part[np.linspace(0, len(part) - 1, min(len(part), 8192), dtype=np.intp)]
+            for part in parts
+        ]
+        reference = samples[0]
+        remaining = list(range(1, len(samples)))
+        while remaining:
+            reference_tree = cKDTree(reference)
+            added = []
+            for i in remaining:
+                transform = _refine_overlap(samples[i], reference_tree, transforms[i], radius)
+                if transform is not None:
+                    transforms[i] = transform
+                    added.append(i)
+            if not added:
+                break
+            reference = np.concatenate(
+                [reference, *(_apply_transform(samples[i], transforms[i]) for i in added)]
+            )
+            added_set = set(added)
+            remaining = [i for i in remaining if i not in added_set]
 
     def _save(
         self,
@@ -882,6 +940,10 @@ def main() -> None:
         help="Disable rigidity forcing.",
     )
     parser.add_argument(
+        "--no_refine", dest="refine", action="store_false",
+        help="Use the RAP flow pose directly without geometric refinement.",
+    )
+    parser.add_argument(
         "--seed", type=int, default=42,
         help="Random seed for initial noise.",
     )
@@ -908,6 +970,7 @@ def main() -> None:
         outlier_nb_neighbors=args.outlier_nb_neighbors,
         outlier_std_ratio=args.outlier_std_ratio,
         rigidity_forcing=args.rigidity_forcing,
+        refine=args.refine,
         seed=args.seed,
     )
 
