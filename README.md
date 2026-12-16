@@ -22,7 +22,7 @@ print(res.class_token, res.patch_tokens)
 
 | Task | Models | Sample notebook |
 | --- | --- | --- |
-| OCR | PPOCRv5 | [OCR](examples/ocr.ipynb) |
+| OCR | PPOCRv5, OpenOCRv2 (CTC/AR) | [OCR](examples/ocr.ipynb) |
 | Image classification | ImageClassifier (ConvNeXt, ViT, EfficientNetV2, CoAtNet, and others)<br>SigLIP2 (zero-shot classification) | [Image classification](examples/image_classification.ipynb) |
 | Object detection | YOLO26<br>YOLO11<br>YOLOv8<br>YOLO-OBB (v8, v11)<br>RF-DETR<br>D-FINE<br>RTMDet (person detection) | [Object detection](examples/object_detection.ipynb) |
 | Segmentation | SAM2.1<br>EdgeTAM (SAM2 for mobile)<br>YOLOv8-seg<br>YOLO11-seg<br>YOLO26-seg<br>RF-DETR Seg | [Segmentation](examples/segmentation.ipynb) |
