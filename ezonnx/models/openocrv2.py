@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from types import EllipsisType
 
 import cv2
 import numpy as np
@@ -17,6 +18,8 @@ from ezonnx.models.ppocr.pponnxcr.predict_system import perspective_crop
 from ezonnx.ops.preprocess import image_from_path
 
 _REPO_ID = "bukuroo/OpenOCRv2-ONNX"
+DEFAULT_COVERAGE_THRESHOLD = 0.70
+DET_ALIGNMENT = 32
 DET_STRIDE = 4
 DET_MEAN = np.asarray([123.675, 116.28, 103.53], dtype=np.float32)
 DET_STD = np.asarray([58.395, 57.12, 57.375], dtype=np.float32)
@@ -32,17 +35,31 @@ def _recognition_input(image: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray((data[None] / 255 - 0.5) / 0.5)
 
 
+def _validate_det_size(size: int | None) -> None:
+    if size is not None and (not isinstance(size, int) or size <= 0 or size % DET_ALIGNMENT != 0):
+        raise ValueError(f"det_size must be None or a positive multiple of {DET_ALIGNMENT}")
+
+
 def _detection_input(
-    image: np.ndarray, size: int, *, fixed_shape: tuple[int, int] | None = None
+    image: np.ndarray, size: int | None = None, *, fixed_shape: tuple[int, int] | None = None
 ) -> tuple[np.ndarray, tuple[float, float], tuple[int, int]]:
-    """Resize the long edge and pad only to the next stride-aligned shape."""
+    """Fit the image proportionally, then pad the bottom and right edges."""
+    _validate_det_size(size)
     h, w = image.shape[:2]
-    factor = size / max(h, w)
+    long_edge = max(h, w)
+    target = min(long_edge, 1600) if size is None else size
+    factor = target / long_edge
     if fixed_shape is not None:
-        factor = min(fixed_shape[0] / h, fixed_shape[1] / w)
+        factor = min(factor, fixed_shape[0] / h, fixed_shape[1] / w)
     rw, rh = max(1, round(w * factor)), max(1, round(h * factor))
-    rgb = Image.fromarray(image[:, :, ::-1]).resize((rw, rh), Image.Resampling.BILINEAR)
-    canvas_h, canvas_w = fixed_shape or (((rh + 31) // 32) * 32, ((rw + 31) // 32) * 32)
+    rgb = Image.fromarray(image[:, :, ::-1])
+    if (rw, rh) != (w, h):
+        rgb = rgb.resize((rw, rh), Image.Resampling.BILINEAR)
+
+    def align(length: int) -> int:
+        return length + (-length % DET_ALIGNMENT)
+
+    canvas_h, canvas_w = fixed_shape or (align(rh), align(rw))
     tensor = np.zeros((1, 3, canvas_h, canvas_w), np.float32)
     tensor[0, :, :rh, :rw] = (
         np.asarray(rgb, dtype=np.float32).transpose(2, 0, 1) - DET_MEAN[:, None, None]
@@ -50,7 +67,15 @@ def _detection_input(
     return tensor, (rw / w, rh / h), (rh, rw)
 
 
-def _decode_detection(outputs, image_shape, scale, content_shape, iou_threshold, score_threshold):
+def _decode_detection(
+    outputs,
+    image_shape,
+    scale,
+    content_shape,
+    iou_threshold,
+    score_threshold,
+    coverage_threshold=DEFAULT_COVERAGE_THRESHOLD,
+):
     dense, sparse, coefficients, basis = outputs
 
     def sigmoid(x):
@@ -87,14 +112,18 @@ def _decode_detection(outputs, image_shape, scale, content_shape, iou_threshold,
         if cv2.contourArea(rounded) > 0:
             boxes.append(rounded)
             scores.append(float(score))
-    keep = _keep_box_indices(boxes, scores, iou_threshold)
+    keep = _keep_box_indices(boxes, scores, iou_threshold, coverage_threshold)
     keep.sort(key=lambda i: (boxes[i][0, 1], boxes[i][0, 0]))
     return [boxes[i].astype(np.float32) for i in keep]
 
 
 def _keep_box_indices(
-    boxes: Sequence[np.ndarray], scores: Sequence[float], threshold: float
+    boxes: Sequence[np.ndarray],
+    scores: Sequence[float],
+    threshold: float,
+    coverage_threshold: float | None = DEFAULT_COVERAGE_THRESHOLD,
 ) -> list[int]:
+    """Suppress duplicates in descending detector confidence order."""
     if not 0 < threshold <= 1 or len(boxes) != len(scores):
         raise ValueError("invalid OCR NMS inputs")
     hulls = [cv2.convexHull(np.asarray(box, np.float32)) for box in boxes]
@@ -107,6 +136,10 @@ def _keep_box_indices(
             intersection, _ = cv2.intersectConvexConvex(hulls[i], hulls[j])
             union = areas[i] + areas[j] - intersection
             if union > 0 and intersection / union >= threshold:
+                break
+            # A word inside a full line can have very low IoU. Measure coverage
+            # of the candidate only, so a small word cannot erase a whole line.
+            if coverage_threshold is not None and intersection / areas[i] >= coverage_threshold:
                 break
         else:
             kept.append(i)
@@ -129,8 +162,14 @@ class OpenOCRv2(Inferencer):
     """Multilingual scene OCR with shared text detection and CTC or AR recognition.
 
     Use ``OpenOCRv2()`` for CTC or ``OpenOCRv2("ar")`` for autoregressive decoding.
-    ``det_size`` is the target long edge, not a different set of weights. For
-    small cropped inputs, pass a smaller size to reduce computation.
+    By default, detection preserves the input resolution up to a long edge of
+    1600 pixels and pads both dimensions to multiples of 32. Set ``det_size``
+    to a positive multiple of 32 to resize the long edge explicitly.
+    Fixed-shape detectors also constrain the image to their input canvas.
+
+    A higher-scoring detection suppresses a candidate if their IoU reaches
+    ``iou_threshold`` or it covers at least ``coverage_threshold`` of the candidate.
+    Set ``coverage_threshold=None`` for IoU-only suppression.
     """
 
     def __init__(
@@ -142,18 +181,18 @@ class OpenOCRv2(Inferencer):
         encoder_onnx_path: str | Path | None = None,
         decoder_onnx_path: str | Path | None = None,
         dict_path: str | Path | None = None,
-        det_size: int = 1600,
+        det_size: int | None = None,
         conf_thresh: float = 0.5,
         det_conf_thresh: float = 0.20,
         iou_threshold: float = 0.30,
+        coverage_threshold: float | None = DEFAULT_COVERAGE_THRESHOLD,
         max_text_length: int = 200,
         device: str = "cpu",
         cuda: bool | None = None,
     ) -> None:
         self.identifier = "ctc" if identifier is None else identifier
         self._check_identifier(self.identifier, ("ctc", "ar"))
-        if not isinstance(det_size, int) or isinstance(det_size, bool) or det_size < 32:
-            raise ValueError("det_size must be an integer >= 32")
+        _validate_det_size(det_size)
         if (
             not isinstance(max_text_length, int)
             or isinstance(max_text_length, bool)
@@ -162,6 +201,8 @@ class OpenOCRv2(Inferencer):
             raise ValueError("max_text_length must be an integer from 1 to 200")
         if not (0 <= conf_thresh <= 1 and 0 <= det_conf_thresh <= 1 and 0 < iou_threshold <= 1):
             raise ValueError("invalid OpenOCRv2 confidence or IoU threshold")
+        if coverage_threshold is not None and not 0 < coverage_threshold <= 1:
+            raise ValueError("coverage_threshold must be None or in (0, 1]")
         if self.identifier == "ctc" and (
             encoder_onnx_path is not None or decoder_onnx_path is not None
         ):
@@ -173,6 +214,7 @@ class OpenOCRv2(Inferencer):
         self.conf_thresh = conf_thresh
         self.det_conf_thresh = det_conf_thresh
         self.iou_threshold = iou_threshold
+        self.coverage_threshold = coverage_threshold
         self.max_text_length = max_text_length
 
         def load(role, path, filename):
@@ -206,14 +248,25 @@ class OpenOCRv2(Inferencer):
         ):
             raise ValueError("OpenOCRv2 dictionary must be a JSON list of token strings")
 
-    def __call__(self, input: str | Path | np.ndarray) -> OCRResult:
+    def __call__(
+        self, input: str | Path | np.ndarray, *, det_size: int | None | EllipsisType = ...
+    ) -> OCRResult:
+        """Override the detector long edge for this call only.
+
+        Omit ``det_size`` to use the constructor setting, or pass ``None`` for automatic sizing.
+        """
+        size = self.det_size if det_size is ... else det_size
         image = self._preprocess(input)
-        tensor, scale, content = _detection_input(
-            image, self.det_size, fixed_shape=self._fixed_shape
-        )
+        tensor, scale, content = _detection_input(image, size, fixed_shape=self._fixed_shape)
         output = self.sess_det.run(None, {self._det_input_name: tensor})
         boxes = _decode_detection(
-            output, image.shape[:2], scale, content, self.iou_threshold, self.det_conf_thresh
+            output,
+            image.shape[:2],
+            scale,
+            content,
+            self.iou_threshold,
+            self.det_conf_thresh,
+            self.coverage_threshold,
         )
         regions = []
         for box in boxes:
