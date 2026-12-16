@@ -42,6 +42,7 @@ from ezonnx.models.realesrgan import RealESRGAN
 from ezonnx.models.rap.registration import RAP
 
 from ezonnx.models.ppocr.inferencer import PPOCR
+from ezonnx.models.openocrv2 import OpenOCRv2
 from ezonnx.models.alikedlightglue import ALIKEDLightGlue
 from ezonnx.models.alikedlightglue import ALIKED
 from ezonnx.models.lightglue import LightGlue
